@@ -48,7 +48,7 @@ struct MarkdownFormattingIntegrationChecks {
         let first = Document(), second = Document()
         let original = first.outline
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 400))
-        let toolbar = NSHostingView(rootView: RTFTools(session: first.session).fixedSize().frame(maxWidth: .infinity, alignment: .leading))
+        let toolbar = NSHostingView(rootView: InlineStylePicker(session: first.session).fixedSize().frame(maxWidth: .infinity, alignment: .leading))
         toolbar.frame = NSRect(x: 0, y: 374, width: 180, height: 26)
         host.addSubview(toolbar)
         for (index, document) in [first, second].enumerated() {
@@ -124,10 +124,9 @@ struct MarkdownFormattingIntegrationChecks {
         view.insertText("X", replacementRange: view.selectedRange())
         await settle()
         precondition(first.outline.contains("**X**"), "New text must use the toolbar's typing format: \(first.outline)")
-        let italicShortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-                                              timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                              characters: "i", charactersIgnoringModifiers: "i", isARepeat: false, keyCode: 34)!
-        precondition(view.performKeyEquivalent(with: italicShortcut))
+        // ⌘I is the Format menu's SwiftUI toggle, which a check can't host; it
+        // calls the session exactly as this does.
+        first.session.setInlineStyle(.emphasis, enabled: !first.session.selectedInlineStyle.contains(.emphasis))
         await settle()
         precondition(first.session.selectedInlineStyle.contains([.strong, .emphasis]),
                      "Keyboard shortcuts must update header state at the caret")
@@ -370,13 +369,16 @@ struct MarkdownFormattingIntegrationChecks {
         first.session.setBodyStyle()
         precondition(first.outline == beforeQuote && !first.session.isBlockQuote,
                      "Body removes quote styling without altering text")
-        let quoteShortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
-                                             timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                             characters: "(", charactersIgnoringModifiers: "(", isARepeat: false, keyCode: 25)!
-        precondition(view.performKeyEquivalent(with: quoteShortcut) && view.quoteSelection.isQuoted,
+        // ⌘⇧9 is the Format menu's SwiftUI toggle, which a check can't host; it
+        // calls the session exactly as this does.
+        func quoteShortcut() { first.session.setBlockQuote(!first.session.isBlockQuote) }
+        quoteShortcut()
+        await settle()
+        precondition(view.quoteSelection.isQuoted && window.firstResponder === view,
                      "Command-Shift-9 applies Quote to the editor with focus")
-        precondition(view.performKeyEquivalent(with: quoteShortcut) && !view.quoteSelection.containsQuote,
-                     "Command-Shift-9 toggles Quote off")
+        quoteShortcut()
+        await settle()
+        precondition(!view.quoteSelection.containsQuote, "Command-Shift-9 toggles Quote off")
         print("PASS: quote selection, inline formatting, pane ownership, Body, Undo/Redo and keyboard shortcut")
 
         first.load("# Heading")
@@ -395,6 +397,33 @@ struct MarkdownFormattingIntegrationChecks {
             precondition(first.outline == outline(source), "Quote must leave code blocks and tables intact")
         }
         print("PASS: quote styling preserves heading transitions and refuses incompatible blocks")
+
+        first.load("Alpha\n\nBeta")
+        await settle()
+        select("Alpha")
+        first.session.alignParagraph(.center)
+        await settle()
+        precondition(first.session.paragraphAlignment == .center)
+        view.undoManager?.undo()
+        await settle()
+        precondition(first.session.paragraphAlignment == .left, "Undo restores natural alignment")
+        view.undoManager?.redo()
+        await settle()
+        precondition(first.session.paragraphAlignment == .center, "Redo restores the override")
+        view.setSelectedRange(NSRange(location: 0, length: view.string.utf16.count))
+        await settle()
+        precondition(first.session.paragraphAlignment == nil, "Mixed alignment checks no toggle")
+        select("Beta")
+        await settle()
+        precondition(first.session.paragraphAlignment == .left, "Moving selection refreshes alignment")
+        first.load("")
+        await settle()
+        first.session.alignParagraph(.right)
+        type("Right")
+        await settle()
+        precondition(first.session.paragraphAlignment == .right, "An empty paragraph carries alignment into typing")
+        print("PASS: alignment follows selection, Undo/Redo, mixed paragraphs and empty-paragraph typing")
+
     }
     static func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
 }

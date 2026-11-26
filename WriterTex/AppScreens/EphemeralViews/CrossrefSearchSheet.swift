@@ -21,8 +21,8 @@ struct CrossrefSearchTab: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .softScrollEdge(for: .bottom)
-        .paneBar(.top) {
-            PaneBar {
+        .safeAreaBarOrInset(edge: .top) {
+            PaneBar(showsDivider: false) {
                 Text("CrossRef Search")
                     .font(.headline)
                 Spacer()

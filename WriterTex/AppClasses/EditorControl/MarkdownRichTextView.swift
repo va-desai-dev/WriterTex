@@ -6,13 +6,13 @@ enum MarkdownTableEdit: CaseIterable {
 
     var title: String {
         switch self {
-        case .rowAbove: "Add Row Above"
-        case .rowBelow: "Add Row Below"
-        case .columnLeft: "Add Column Left"
-        case .columnRight: "Add Column Right"
-        case .deleteRow: "Delete Row"
-        case .deleteColumn: "Delete Column"
-        case .deleteTable: "Delete Table"
+        case .rowAbove: String(localized: "Add Row Above")
+        case .rowBelow: String(localized: "Add Row Below")
+        case .columnLeft: String(localized: "Add Column Left")
+        case .columnRight: String(localized: "Add Column Right")
+        case .deleteRow: String(localized: "Delete Row")
+        case .deleteColumn: String(localized: "Delete Column")
+        case .deleteTable: String(localized: "Delete Table")
         }
     }
 }
@@ -30,6 +30,9 @@ final class MarkdownRichTextView: NSTextView {
     private var returnRow: (range: NSRange, caret: Int)?
     /// Opens the cite-while-you-write picker; the editor's host knows the bibliography.
     var onInsertCitation: (() -> Void)?
+    /// Hands the document styles Update Style redefined to whoever saves them.
+    var onStylesChange: ((DocumentStyles) -> Void)?
+
 
     // SwiftUI updates elsewhere in the window can leave the arrow showing over
     // the text. The text view's own tracking area has the last word on its cursor.
@@ -45,6 +48,46 @@ final class MarkdownRichTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         setCursor(for: event)
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+
+        if let window = self.window {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleWindowDidBecomeKey),
+                name: NSWindow.didBecomeKeyNotification,
+                object: window
+            )
+        }
+        refreshScrollGeometry()
+        DispatchQueue.main.async { [weak self] in
+             guard let self, let tc = self.textContainer, let lm = self.layoutManager else { return }
+             let usableWidth = max(100, self.frame.size.width - (self.textContainerInset.width * 2))
+             tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
+             lm.textContainerChangedGeometry(tc)
+         }
+    }
+
+    @objc private func handleWindowDidBecomeKey() {
+        refreshScrollGeometry()
+    }
+
+    private func refreshScrollGeometry() {
+        guard let scrollView = enclosingScrollView,
+              let container = textContainer,
+              let lm = layoutManager else { return }
+
+        let contentSize = scrollView.contentSize
+        if contentSize.width > 0 {
+            let usableWidth = max(100, contentSize.width - (textContainerInset.width * 2))
+            container.containerSize = NSSize(width: usableWidth, height: CGFloat.greatestFiniteMagnitude)
+            lm.textContainerChangedGeometry(container)
+            lm.ensureLayout(for: container)
+            sizeToFit()
+        }
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     private func setCursor(for event: NSEvent) {
@@ -100,13 +143,198 @@ final class MarkdownRichTextView: NSTextView {
         insertionPointColor = palette.bodyText
         linkTextAttributes = [.foregroundColor: palette.link, .cursor: NSCursor.pointingHand]
         guard changed, let storage = textStorage else { return }
-        var style = MarkdownStyleSheet(theme: palette, manuscript: document.style.manuscript)
+        var style = MarkdownStyleSheet(theme: palette, manuscript: document.style.manuscript, medium: document.style.medium)
         style.codeBackground = document.style.codeBackground
+        style.styles = document.style.styles
         document.style = style
         storage.beginEditing()
         style.recolor(storage, in: NSRange(location: 0, length: storage.length))
         storage.endEditing()
         typingAttributes[.foregroundColor] = style.color(for: typingAttributes)
+    }
+
+    /// Follows the document's redefined styles. Fonts and alignment change with
+    /// them, so the manuscript is restyled, not only recolored. Like a palette
+    /// change, it doesn't touch Undo: the styles' own change is what undoes.
+    @discardableResult func updateStyles(_ styles: DocumentStyles) -> Bool {
+        guard styles != document.style.styles, let storage = textStorage else { return false }
+        var style = document.style
+        style.styles = styles
+        document.style = style
+        let range = NSRange(location: 0, length: storage.length)
+        storage.beginEditing()
+        style.restyle(storage, in: range)
+        style.recolor(storage, in: range)
+        storage.endEditing()
+        var typing = typingAttributes
+        style.apply(to: &typing)
+        typing[.foregroundColor] = style.color(for: typing)
+        typingAttributes = typing
+        setNeedsDisplay(visibleRect)
+        return true
+    }
+
+    // MARK: Paragraph styles
+
+    /// The selection's paragraph style, nil when it spans several; whether any
+    /// of its runs overrides that style; and the overrides at its start, which
+    /// Update Style would write into the style.
+    var styleSelection: (key: ParagraphStyleKey?, isModified: Bool, overrides: ParagraphStyleOverride) {
+        let range = selectedRange()
+        let text = range.length > 0 ? textStorage!.attributedSubstring(from: range)
+            : NSAttributedString(string: "X", attributes: typingAttributes)
+        let style = document.style
+        var keys = Set<ParagraphStyleKey>()
+        var isModified = false
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, _ in
+            let key = MarkdownStyleSheet.styleKey(for: attributes)
+            keys.insert(key)
+            let own = Self.overrides(in: attributes)
+            let inherited = style.traits(of: key)
+            let effective = MarkdownInlineStyle(attributes).effective(inherited: inherited)
+            if (own.fontFamily != nil && own.fontFamily != style.styles[key].fontFamily)
+                || (own.fontSize != nil && own.fontSize != style.fontSize(for: attributes.filter { $0.key != .manuscriptFontSize }))
+                || (own.color != nil && own.color != style.color(of: key).sRGBColorCode)
+                || own.differsInAlignment(from: style.styles[key])
+                || effective.intersection(.paragraphTraits) != inherited { isModified = true }
+        }
+        let start = selectedRange().length > 0 && selectedRange().location < (textStorage?.length ?? 0)
+            ? textStorage?.attributes(at: selectedRange().location, effectiveRange: nil) ?? typingAttributes : typingAttributes
+        return (keys.count == 1 ? keys.first : nil, isModified, Self.overrides(in: start))
+    }
+
+    /// What a run sets apart from its paragraph style.
+    private static func overrides(in attributes: [NSAttributedString.Key: Any]) -> ParagraphStyleOverride {
+        ParagraphStyleOverride(fontFamily: attributes[.manuscriptFont] as? String,
+                               fontSize: attributes[.manuscriptFontSize] as? CGFloat,
+                               color: attributes[.manuscriptColor] as? String,
+                               alignment: attributes[.manuscriptAlignment] as? Int)
+    }
+
+    var canUpdateStyleFromSelection: Bool {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return true }
+        var first: ParagraphStyleOverride?
+        var uniform = true
+        storage.enumerateAttributes(in: range) { attributes, _, _ in
+            let key = MarkdownStyleSheet.styleKey(for: attributes)
+            let traits = MarkdownInlineStyle(attributes).effective(inherited: document.style.traits(of: key))
+            let value = ParagraphStyleOverride(
+                fontFamily: document.style.fontFamily(for: attributes),
+                fontSize: document.style.fontSize(for: attributes),
+                color: document.style.color(for: attributes).sRGBColorCode,
+                alignment: (attributes[.paragraphStyle] as? NSParagraphStyle)?.alignment.rawValue,
+                bold: traits.contains(.strong), italic: traits.contains(.emphasis),
+                strikethrough: traits.contains(.strikethrough))
+            if let first, first != value { uniform = false }
+            first = value
+        }
+        return uniform
+    }
+
+    /// Redefines the selection's paragraph style from the formatting at its
+    /// start, then clears the overrides in the selected text that the
+    /// style now carries. Other paragraphs keep theirs, as in Pages.
+    func updateStyleFromSelection() {
+        let selection = styleSelection
+        guard let key = selection.key, selection.isModified, canUpdateStyleFromSelection,
+              let storage = textStorage else { return }
+        var styles = document.style.styles
+        var defined = styles[key]
+        if let family = selection.overrides.fontFamily { defined.fontFamily = family }
+        if let size = selection.overrides.fontSize { defined.fontSize = size }
+        if let color = selection.overrides.color { defined.color = color }
+        if let alignment = selection.overrides.alignment { defined.alignment = alignment }
+        for (raw, slot) in Self.traitSlots {
+            defined[keyPath: slot] = selectedInlineStyle.contains(MarkdownInlineStyle(rawValue: raw))
+        }
+        styles[key] = defined
+        let selected = selectedRange()
+        let range = NSRange(location: 0, length: storage.length)
+        // Register the pre-change text once. Both override cleanup and style
+        // metadata belong to this undo step, and TextKit sees only the final edit.
+        breakUndoCoalescing()
+        let manager = undoManager
+        manager?.beginUndoGrouping()
+        defer { manager?.endUndoGrouping() }
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        storage.beginEditing()
+        // Old documents may explicitly store the old level size. Those runs
+        // already follow the style visually and must follow its next size too.
+        let original = NSAttributedString(attributedString: storage)
+        original.enumerateAttributes(in: range) { attributes, subrange, _ in
+            guard MarkdownStyleSheet.styleKey(for: attributes) == key,
+                  let size = attributes[.manuscriptFontSize] as? CGFloat else { return }
+            let inherited = document.style.fontSize(for: attributes.filter { $0.key != .manuscriptFontSize })
+            if size == inherited { storage.removeAttribute(.manuscriptFontSize, range: subrange) }
+        }
+        updateStyles(styles)
+        if selected.length > 0 {
+            let cleaned = clearingOverrides(in: storage.attributedSubstring(from: selected), .matchingStyle)
+            cleaned.enumerateAttributes(in: NSRange(location: 0, length: cleaned.length)) { attributes, subrange, _ in
+                storage.setAttributes(attributes, range: NSRange(location: selected.location + subrange.location, length: subrange.length))
+            }
+        } else {
+            typingAttributes = clearingOverrides(in: NSAttributedString(string: "X", attributes: typingAttributes), .matchingStyle)
+                .attributes(at: 0, effectiveRange: nil)
+        }
+        storage.endEditing()
+        onStylesChange?(styles)
+        didChangeText()
+        breakUndoCoalescing()
+    }
+
+    /// Where a paragraph style keeps each trait it can set.
+    private static let traitSlots: [Int: WritableKeyPath<ParagraphStyleOverride, Bool?>] = [
+        MarkdownInlineStyle.strong.rawValue: \.bold,
+        MarkdownInlineStyle.emphasis.rawValue: \.italic,
+        MarkdownInlineStyle.strikethrough.rawValue: \.strikethrough,
+    ]
+
+    /// Returns selected text (or typing attributes at the caret) to its style.
+    func revertToStyle() {
+        formatParagraphs(selectionOnly: true) { clearingOverrides(in: $0, .all) }
+    }
+
+    private enum OverrideClearing { case matchingStyle, all }
+
+    /// `text` restyled without its overrides: every one, or only those its
+    /// paragraph style now carries anyway.
+    private func clearingOverrides(in text: NSAttributedString, _ clearing: OverrideClearing) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: text)
+        let range = NSRange(location: 0, length: result.length)
+        let style = document.style
+        text.enumerateAttributes(in: range) { attributes, subrange, _ in
+            let defined = style.styles[MarkdownStyleSheet.styleKey(for: attributes)]
+            let own = Self.overrides(in: attributes)
+            let all = clearing == .all
+            let inherited = style.traits(of: MarkdownStyleSheet.styleKey(for: attributes))
+            var inline = MarkdownInlineStyle(attributes)
+            for raw in Self.traitSlots.keys {
+                let trait = MarkdownInlineStyle(rawValue: raw)
+                if all || inline.effective(inherited: inherited).contains(trait) == inherited.contains(trait) {
+                    inline.subtract([trait, MarkdownInlineStyle(rawValue: raw << 8)])
+                }
+            }
+            var updated = attributes
+            inline.store(in: &updated)
+            result.setAttributes(updated, range: subrange)
+            if own.fontFamily != nil, all || own.fontFamily == defined.fontFamily {
+                result.removeAttribute(.manuscriptFont, range: subrange)
+            }
+            if own.fontSize != nil, all || own.fontSize == defined.fontSize {
+                result.removeAttribute(.manuscriptFontSize, range: subrange)
+            }
+            if own.color != nil, all || own.color == defined.color {
+                result.removeAttribute(.manuscriptColor, range: subrange)
+            }
+            if own.alignment != nil, all || !own.differsInAlignment(from: defined) {
+                result.removeAttribute(.manuscriptAlignment, range: subrange)
+            }
+        }
+        style.restyle(result, in: range)
+        style.recolor(result, in: range)
+        return result
     }
 
     private static func colors(of palette: ManuscriptPalette) -> [NSColor] {
@@ -163,6 +391,15 @@ final class MarkdownRichTextView: NSTextView {
                 || (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last is MarkdownRuleBlock,
               let storage = textStorage else { return }
         var body = document.style.bodyAttributes
+        // The chosen font and color carry on, as they do in a word processor.
+        if let family = typingAttributes[.manuscriptFont] {
+            body[.manuscriptFont] = family
+            body[.font] = document.style.font(for: body)
+        }
+        if let color = typingAttributes[.manuscriptColor] {
+            body[.manuscriptColor] = color
+            body[.foregroundColor] = document.style.color(for: body)
+        }
         if let paragraph = typingAttributes[.paragraphStyle] as? NSParagraphStyle,
            paragraph.textBlocks.contains(where: { $0 is MarkdownQuoteBlock }) {
             let style = document.style.bodyParagraphStyle.mutableCopy() as! NSMutableParagraphStyle
@@ -291,6 +528,11 @@ final class MarkdownRichTextView: NSTextView {
         replace(range, with: replacement)
         setSelectedRange(NSRange(location: tableStart, length: 0))
         typingAttributes = storage.attributes(at: tableStart, effectiveRange: nil)
+        if let tc = textContainer, let lm = layoutManager {
+            let usableWidth = max(100, frame.size.width - (textContainerInset.width * 2))
+            tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
+            lm.textContainerChangedGeometry(tc)
+        }
     }
 
     /// The alignment of the caret's column, read from its cell.
@@ -324,6 +566,20 @@ final class MarkdownRichTextView: NSTextView {
             }
         }
     }
+
+    // Add this inside `class MarkdownRichTextView` in MarkdownRichTextView.swift:
+    override func setFrameSize(_ newSize: NSSize) {
+        let oldWidth = frame.size.width
+        super.setFrameSize(newSize)
+
+        // Whenever SwiftUI or a sidebar changes the editor's width, sync NSTextContainer & NSTextTable immediately
+        if abs(newSize.width - oldWidth) > 0.5, let tc = textContainer, let lm = layoutManager {
+            let usableWidth = max(100, newSize.width - (textContainerInset.width * 2))
+            tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
+            lm.textContainerChangedGeometry(tc)
+        }
+    }
+
 
     /// Rebuilds the table around the caret with `change` applied to its cells,
     /// alignments and the caret's cell, as one undo step, keeping every other
@@ -503,10 +759,10 @@ final class MarkdownRichTextView: NSTextView {
     /// Styles every run of the selection shares; a mixed selection shows a style as off.
     var selectedInlineStyle: MarkdownInlineStyle {
         let range = selectedRange()
-        guard range.length > 0, let storage = textStorage else { return MarkdownInlineStyle(typingAttributes) }
+        guard range.length > 0, let storage = textStorage else { return MarkdownInlineStyle(typingAttributes).effective(inherited: document.style.traits(of: MarkdownStyleSheet.styleKey(for: typingAttributes))) }
         var shared = MarkdownInlineStyle(rawValue: ~0)
-        storage.enumerateAttribute(.markdownInline, in: range) { value, _, _ in
-            shared.formIntersection(MarkdownInlineStyle(rawValue: value as? Int ?? 0))
+        storage.enumerateAttributes(in: range) { attributes, _, _ in
+            shared.formIntersection(MarkdownInlineStyle(attributes).effective(inherited: document.style.traits(of: MarkdownStyleSheet.styleKey(for: attributes))))
         }
         return shared
     }
@@ -528,6 +784,35 @@ final class MarkdownRichTextView: NSTextView {
         return allowed
     }
 
+    /// Like tables, figures go after the current paragraph without replacing selected prose.
+    func insertFigure(image: NSImage, alt: String, url: String) {
+        guard canInsertTable, let storage = textStorage,
+              image.size.width > 0, image.size.height > 0 else { return }
+        let text = string as NSString
+        let paragraph = text.paragraphRange(for: NSRange(location: selectedRange().location, length: 0))
+        let content = Self.trimmed(paragraph, in: text)
+        let replacement = NSMutableAttributedString()
+        let range: NSRange
+        if content.length == 0 {
+            range = paragraph
+        } else {
+            range = NSRange(location: NSMaxRange(paragraph), length: 0)
+            if NSMaxRange(content) == NSMaxRange(paragraph) {
+                replacement.append(NSAttributedString(string: "\n", attributes: storage.attributes(at: content.location, effectiveRange: nil)))
+            }
+        }
+        let width = max(100, (textContainer?.containerSize.width ?? 600) - 2 * (textContainer?.lineFragmentPadding ?? 5))
+        replacement.append(document.figure(image: image, alt: alt, source: url, width: width))
+        let caret = range.location + replacement.length
+        if NSMaxRange(range) >= storage.length {
+            replacement.append(NSAttributedString(string: "\n", attributes: document.style.bodyAttributes))
+        }
+        guard replace(range, with: replacement) else { return }
+        setSelectedRange(NSRange(location: caret, length: 0))
+        typingAttributes = document.style.bodyAttributes
+        scrollRangeToVisible(selectedRange())
+    }
+
     func setInlineStyle(_ inline: MarkdownInlineStyle, enabled: Bool) {
         let range = selectedRange()
         if inline.contains(.code), enabled, !canMakeCode(range) { return }
@@ -535,10 +820,112 @@ final class MarkdownRichTextView: NSTextView {
             var updated = attributes
             var current = MarkdownInlineStyle(attributes)
             if enabled { current.formUnion(inline) } else { current.subtract(inline) }
+            let inherited = document.style.traits(of: MarkdownStyleSheet.styleKey(for: attributes))
+            let suppress = MarkdownInlineStyle(rawValue: inline.intersection(.paragraphTraits).rawValue << 8)
+            current.subtract(suppress)
+            if !enabled {
+                current.formUnion(MarkdownInlineStyle(rawValue: inline.intersection(inherited).rawValue << 8))
+            }
             // Code paints its own background, so it replaces a highlight.
             if enabled, inline.contains(.code) { current.remove(.highlight) }
             current.store(in: &updated)
             document.style.apply(to: &updated)
+            return updated
+        }
+        guard range.length > 0, let storage = textStorage else {
+            typingAttributes = updating(typingAttributes)
+            return
+        }
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        storage.beginEditing()
+        storage.enumerateAttributes(in: range) { attributes, subrange, _ in
+            storage.setAttributes(updating(attributes), range: subrange)
+        }
+        storage.endEditing()
+        didChangeText()
+    }
+
+    /// The family every run of the selection shares, nil for the style's own;
+    /// `mixed` when the runs differ.
+    var fontSelection: (family: String?, mixed: Bool) {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return (typingAttributes[.manuscriptFont] as? String, false) }
+        var families = Set<String?>()
+        storage.enumerateAttribute(.manuscriptFont, in: range) { value, _, stop in
+            families.insert(value as? String)
+            if families.count > 1 { stop.pointee = true }
+        }
+        return (families.first ?? nil, families.count > 1)
+    }
+
+    /// Effective size, including the level default; nil means mixed sizes.
+    var selectedFontSize: CGFloat? {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return document.style.fontSize(for: typingAttributes) }
+        var sizes = Set<CGFloat>()
+        storage.enumerateAttributes(in: range) { attributes, _, stop in
+            sizes.insert(document.style.fontSize(for: attributes))
+            if sizes.count > 1 { stop.pointee = true }
+        }
+        return sizes.count == 1 ? sizes.first : nil
+    }
+
+    func setFontSize(_ size: CGFloat?) {
+        if let size, !size.isFinite || !MarkdownStyleSheet.fontSizeRange.contains(size) { return }
+        setFontAttribute(.manuscriptFontSize, value: size)
+    }
+
+    /// Sets the selection, or what's typed next, in `family`; nil returns it to the style's font.
+    func setFontFamily(_ family: String?) {
+        setFontAttribute(.manuscriptFont, value: family)
+    }
+
+    private func setFontAttribute(_ key: NSAttributedString.Key, value: Any?) {
+        let range = selectedRange()
+        func updating(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            var updated = attributes
+            updated[key] = value
+            if key == .manuscriptFontSize, let size = value as? CGFloat {
+                updated.removeValue(forKey: key)
+                if size != document.style.fontSize(for: updated) { updated[key] = size }
+            }
+            document.style.apply(to: &updated)
+            return updated
+        }
+        guard range.length > 0, let storage = textStorage else {
+            typingAttributes = updating(typingAttributes)
+            return
+        }
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        storage.beginEditing()
+        storage.enumerateAttributes(in: range) { attributes, subrange, _ in
+            storage.setAttributes(updating(attributes), range: subrange)
+        }
+        storage.endEditing()
+        didChangeText()
+    }
+
+    /// The color code every run of the selection shares, nil for its role's
+    /// own; `mixed` when the runs differ.
+    var colorSelection: (code: String?, mixed: Bool) {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return (typingAttributes[.manuscriptColor] as? String, false) }
+        var codes = Set<String?>()
+        storage.enumerateAttribute(.manuscriptColor, in: range) { value, _, stop in
+            codes.insert(value as? String)
+            if codes.count > 1 { stop.pointee = true }
+        }
+        return (codes.first ?? nil, codes.count > 1)
+    }
+
+    /// Draws the selection, or what's typed next, in the color `code` names;
+    /// nil returns it to its role's color.
+    func setTextColor(_ code: String?) {
+        let range = selectedRange()
+        func updating(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            var updated = attributes
+            updated[.manuscriptColor] = code
+            updated[.foregroundColor] = document.style.color(for: updated)
             return updated
         }
         guard range.length > 0, let storage = textStorage else {
@@ -580,6 +967,36 @@ final class MarkdownRichTextView: NSTextView {
         document.quoteSelection(in: formattingSelection)
     }
 
+    var currentParagraphAlignment: NSTextAlignment? {
+        var alignments = Set<Int>()
+        let text = formattingSelection
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            let alignment = (value as? NSParagraphStyle)?.alignment ?? .natural
+            alignments.insert((alignment == .natural ? NSTextAlignment.left : alignment).rawValue)
+        }
+        return alignments.count == 1 ? alignments.first.flatMap(NSTextAlignment.init(rawValue:)) : nil
+    }
+
+    func setParagraphAlignment(_ alignment: NSTextAlignment) {
+        formatParagraphs { document.applyingAlignment(alignment, to: $0) }
+    }
+
+    @objc func alignParagraphLeft(_ sender: Any?) {
+        setParagraphAlignment(.left)
+    }
+
+    @objc func alignParagraphCenter(_ sender: Any?) {
+        setParagraphAlignment(.center)
+    }
+
+    @objc func alignParagraphRight(_ sender: Any?) {
+        setParagraphAlignment(.right)
+    }
+
+    @objc func alignParagraphJustified(_ sender: Any?) {
+        setParagraphAlignment(.justified)
+    }
+
 
     func setBlockQuote(_ enabled: Bool) {
         let quote = quoteSelection
@@ -588,11 +1005,14 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     /// Paragraph styles share the same selection-preserving native undo path.
-    private func formatParagraphs(_ transform: (NSAttributedString) -> NSAttributedString) {
+    private func formatParagraphs(selectionOnly: Bool = false, _ transform: (NSAttributedString) -> NSAttributedString) {
         guard let storage = textStorage else { return }
         let selection = selectedRange()
-        let range = (string as NSString).paragraphRange(for: selection)
-        let formatted = transform(selectedParagraphs)
+        let range = selectionOnly ? selection : (string as NSString).paragraphRange(for: selection)
+        let source = selectionOnly
+            ? (range.length > 0 ? storage.attributedSubstring(from: range) : NSAttributedString(string: "X", attributes: typingAttributes))
+            : selectedParagraphs
+        let formatted = transform(source)
         guard range.length > 0 else {
             typingAttributes = formatted.attributes(at: 0, effectiveRange: nil)
             return
@@ -606,6 +1026,11 @@ final class MarkdownRichTextView: NSTextView {
         storage.endEditing()
         didChangeText()
         breakUndoCoalescing()
+        if let lm = layoutManager, let tc = textContainer {
+             lm.textContainerChangedGeometry(tc)
+             lm.invalidateDisplay(forCharacterRange: range)
+         }
+
         if selection.length == 0 {
             typingAttributes = storage.attributes(at: min(selection.location, storage.length - 1), effectiveRange: nil)
         }
@@ -641,7 +1066,6 @@ final class MarkdownRichTextView: NSTextView {
         setBlockQuote(false)
         setHeadingLevel(0)
     }
-
     /// Preserve rich manuscript styles and images between editors alongside
     /// AppKit's RTF/RTFD representations. The same hooks serve copy and drag.
     private static let manuscriptPasteboardType = ManuscriptDocument.pasteboardType

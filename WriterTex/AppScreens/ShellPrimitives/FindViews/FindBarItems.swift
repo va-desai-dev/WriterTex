@@ -40,20 +40,16 @@ struct FindModeMenu: View {
             Button("Find") { showsReplace = false; onSelect(false) }
             Button("Replace") { showsReplace = true; onSelect(true) }
         } label: {
-            HStack(alignment: .center, spacing: 0) {
-                Text(showsReplace ? "Replace" : "Find")
-                Spacer(minLength: 0)
-                if showsChevron {
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption)
-                }
+            HStack(alignment: .center, spacing: 4) {
+                    Label(showsReplace ? "Replace" : "Find", systemImage: "magnifyingglass")
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8))
             }
-            .contentShape(.rect)
+            .padding(.horizontal, 10)
+            .frame(height: FindBarContent.rowHeight)
         }
-        .foregroundStyle(Color.accentColor)
-        .menuIndicator(.hidden)
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(.glassFullButton)
         .help("Find and replace")
         .accessibilityLabel("Change mode")
     }

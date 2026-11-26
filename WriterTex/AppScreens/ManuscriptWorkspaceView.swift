@@ -30,6 +30,16 @@ enum StatsPickables: String, CaseIterable, Identifiable, Hashable, Sendable {
     case paragraphs = "Paragraphs"
     case pages = "Pages"
 
+    /// The raw value is an identifier; this is what the user reads.
+    var displayName: String {
+        switch self {
+            case .words: String(localized: "Words", comment: "Writing statistic.")
+            case .sentences: String(localized: "Sentences", comment: "Writing statistic.")
+            case .paragraphs: String(localized: "Paragraphs", comment: "Writing statistic.")
+            case .pages: String(localized: "Pages", comment: "Writing statistic.")
+        }
+    }
+
     /// This stat's count, formatted, or a dash while there are no statistics.
     func value(in statistics: WritingStatistics?) -> String {
         guard let statistics else { return "—" }
@@ -48,61 +58,110 @@ struct ManuscriptWorkspaceView: View {
     @State private var editorSession = EditorSession()
     @State private var writingSubselection: WritingInspectorSubtabs = .citations
     @State private var showsInspector = true
+    @State private var sidebarSelection: SidebarTabs = .file
     @Environment(\.undoManager) private var undoManager
     @State private var monitor = WritingStatisticsMonitor()
     @State private var statsState: StatsPickables = .words
-
-
-
-    @State private var docColorInverted = false
+    @State private var showsExport = false
+    var outputDirectory: (@MainActor @Sendable () async throws -> URL)? = nil
 
     @State private var headings: [DecodedHeading] = []
 
+    
     var body: some View {
         CanvasView(showsInspector: $showsInspector) {
                 WorkspacePane(
                     model: session.editor,
-                    bibliography: session.bibliography,
                     session: editorSession,
-                    outputDirectory: {
-                        [editor = session.editor] in try Self.chooseExportFolder(
-                            near: editor.selectedFile
-                        )
-                    },
-                    invertsDocumentColors: $docColorInverted
+                    bibliography: session.bibliography
                 )
                 .softScrollEdge(for: .bottom)
                 .safeAreaBarOrInset(edge: .bottom) {
-                    let statistics = monitor.file == session.editor.selectedFile ? monitor.statistics : nil
-                    Menu {
-                        // Every stat is listed; choosing one puts it in the capsule.
-                        ForEach(StatsPickables.allCases) { stat in
-                            Button {
-                                statsState = stat
+                    if editorSession.isFindBarPresented {
+                        EditorFindBar(session: editorSession)
+                    } else {
+                        PaneBar(edge: .bottom, showsDivider: false) {
+                            let statistics = monitor.file == session.editor.selectedFile ? monitor.statistics : nil
+                            Menu {
+                                Picker("Writing Statistics", selection: $statsState) {
+                                    ForEach(StatsPickables.allCases) { stat in
+                                        Text("\(stat.displayName): \(stat.value(in: statistics))")
+                                            .tag(stat)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.inline)
                             } label: {
-                                LabeledContent(stat.rawValue, value: stat.value(in: statistics))
+                                HStack(spacing: 6) {
+                                    LabeledContent(
+                                        statsState.displayName,
+                                        value: statsState.value(in: statistics)
+                                    )
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 10))
+                                }
+                                .padding(.horizontal)
                             }
+                            .menuStyle(.button)
+                            .buttonStyle(.glassAltTitleButton)
+                            .background(.ultraThinMaterial, in: .capsule)
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            LabeledContent(
-                                statsState.rawValue,
-                                value: statsState.value(in: statistics)
-                            )
-                        }
-                        .padding(.horizontal)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.glassTitleButton)
-                    .safeAreaPadding(.bottom, 10)
                 }
-                .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
         } sidebar: {
-            ManuscriptSidebar(session: session, headings: headings)
+            ManuscriptSidebar(session: session, editor: editorSession, headings: headings, selectedTab: $sidebarSelection)
         } inspector: {
-            WritingInspector(session: session, subselection: $writingSubselection)
+            WritingInspector(
+                session: session,
+                subselection: $writingSubselection,
+                undoManager: undoManager, editor: editorSession
+            )
+        } editorToolbar: {
+            RTFToolbar(session: editorSession)
+        } exportControl: {
+            Button { showsExport = true } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }
+            .help("Export Manuscript")
+        } inspectorMenuContent: {
+            PanelTabSwitcher(
+                panelName: String(localized: "Inspector"),
+                isShown: $showsInspector,
+                selection: $writingSubselection,
+                tabs: WritingInspectorSubtabs.allCases
+            ) { tab in
+                Label(tab.title, systemImage: tab.icon)
+            }
+        } sidebarMenuContent: { showsSidebar in
+            SidebarToggleMenu(
+                isShown: showsSidebar,
+                selection: $sidebarSelection,
+                tabs: SidebarTabs.allCases
+            ) { tab in
+                Label {
+                    Text(tab.title)
+                } icon: {
+                    if let image = tab.nsImage { Image(nsImage: image) }
+                }
+            }
         }
         .focusedSceneValue(\.editorSession, editorSession)
+        .focusedSceneValue(\.sidebarTabs, SidebarTabsCommandContext(
+            tabs: SidebarTabs.allCases,
+            selection: $sidebarSelection,
+            title: \.title
+        ))
+        .sheet(isPresented: $showsExport) {
+            ManuscriptExportSheet(
+                model: session.editor,
+                bibliography: session.bibliography,
+                outputDirectory: {
+                    [editor = session.editor] in try Self.chooseExportFolder(
+                        near: editor.selectedFile
+                    )
+                },
+            )
+        }
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             session.file.undoManager = undoManager
         }
@@ -114,7 +173,6 @@ struct ManuscriptWorkspaceView: View {
         }
         .id(session.editor.selectedFile)
     }
-
     /// Re-reads the outline from the live editor once a second, as the writing
     /// counts do. Waits for the editor to attach rather than decoding the file.
     private func sampleHeadings() async {
@@ -124,7 +182,7 @@ struct ManuscriptWorkspaceView: View {
                 let found = DecodedHeading.headings(in: text)
                 if found != headings { headings = found }
             }
-            do { try await Task.sleep(for: .seconds(1)) }
+            do { try await Task.sleep(for: .seconds(3)) }
             catch { return }
         }
     }

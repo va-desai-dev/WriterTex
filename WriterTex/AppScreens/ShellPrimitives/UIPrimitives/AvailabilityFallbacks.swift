@@ -5,6 +5,25 @@
 
 import SwiftUI
 
+extension CustomizableToolbarContent {
+    @ToolbarContentBuilder
+    func toolbarItemPriorityHigh() -> some CustomizableToolbarContent {
+        if #available(macOS 26.1, *) {
+            self.visibilityPriority(.high)
+        } else {
+            self
+        }
+    }
+    @ToolbarContentBuilder
+    func toolbarItemPriorityLow() -> some CustomizableToolbarContent {
+        if #available(macOS 26.1, *) {
+            self.visibilityPriority(.low)
+        } else {
+            self
+        }
+    }
+}
+
 /// macOS 26 modifiers with macOS 15 stand-ins, so call sites stay one line.
 /// Liquid Glass falls back to materials and bordered buttons; scroll-edge
 /// effects and drag-container selection have no older equivalent and are skipped.
@@ -13,7 +32,11 @@ extension View {
     @ViewBuilder
     func glassOrMaterial(in shape: some Shape) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular, in: shape)
+            glassEffect(
+                .regular,
+                in: shape
+            )
+
         } else {
             background(.regularMaterial, in: shape)
         }
@@ -44,6 +67,24 @@ extension View {
     func softScrollEdge(for edges: Edge.Set) -> some View {
         if #available(macOS 26.0, *) {
             scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func hardScrollEdge(for edges: Edge.Set) -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: edges)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func backgroundExt() -> some View {
+        if #available(macOS 26.0, *) {
+            backgroundExtensionEffect(isEnabled: true)
         } else {
             self
         }

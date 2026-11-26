@@ -136,7 +136,7 @@ struct AnalysisIntegrationChecks {
         let report = NotebookReport.markdown(steps: [describeStep], results: [describeStep.id: described],
                                              failures: [:], missingCodes: ["NA"])
         check(report.contains("| Variable | N |"), "The export writes result tables as Markdown")
-        check(report.contains(described.input.fingerprint), "And records which capture produced them")
+        check(report.contains("Data: \(described.input.datasetLabel) | \(described.input.rowCount) "), "And records which capture produced them")
         check(NotebookReport.text(.missing) == "—" && NotebookReport.text(.count(1000)) == "1,000",
               "Cells format the same on screen and in the export")
 
@@ -173,7 +173,16 @@ struct AnalysisIntegrationChecks {
         undo.endUndoGrouping()
         let fileStep = AnalysisStep(dataset: "sample.csv",
                                     operation: .frequency(column: ColumnReference(index: 0, name: "g")))
-        await model.run(fileStep)
+        /// Adds a step, which runs it, and waits for it to finish.
+        func addAndRun(_ step: AnalysisStep, to model: NotebookModel, undo: UndoManager) async {
+            undo.beginUndoGrouping()
+            model.add(step)
+            undo.endUndoGrouping()
+            for _ in 0..<500 where model.outputs[step.id] == nil && model.failures[step.id] == nil {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        await addAndRun(fileStep, to: model, undo: undo)
         check(model.failures[fileStep.id] == nil, "A step against a packaged dataset runs")
         check(model.results[fileStep.id]?.tables[0].rows.count == 2, "And produces its frequency table")
         check(model.results[fileStep.id]?.input.dataset == "sample.csv", "Recording which dataset it read")
@@ -191,7 +200,7 @@ struct AnalysisIntegrationChecks {
         let manuscriptURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wrtx")
         defer { try? FileManager.default.removeItem(at: manuscriptURL) }
         check(await model.writeManuscript(titled: "Sample Results", to: manuscriptURL), "Results write out as a manuscript")
-        let reader = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+        let reader = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen))
         let reopenedManuscript = try ManuscriptDocument.decode(Data(contentsOf: manuscriptURL), using: reader)
         let shown = exported.string as NSString
         check(reopenedManuscript.attribute(.markdownHeading, at: 0, effectiveRange: nil) as? Int == 1
@@ -208,7 +217,7 @@ struct AnalysisIntegrationChecks {
               "Its cells read exactly as on screen")
         check(grid?.alignments.first == .left && grid?.alignments.last == .right,
               "Text columns align left and number columns right")
-        check(shown.contains("Did not run: ") && shown.contains("Not run.") && !shown.contains("|"),
+        check(shown.contains("Did Not Run: ") && shown.contains("Not Run.") && !shown.contains("| ---") && !shown.contains("\n|"),
               "Failed and unrun steps say so, and no Markdown table syntax leaks in")
         let reopenedText = reopenedManuscript.string as NSString
         let firstSaved = reopenedText.range(of: "1. \(model.steps[0].title)\n")
@@ -237,15 +246,67 @@ struct AnalysisIntegrationChecks {
         undo.beginUndoGrouping()
         model.remove(describeStep.id)
         undo.endUndoGrouping()
-        check(model.steps.map(\.id) == [agedStep.id] && file.package.notebook.steps.map(\.id) == [agedStep.id],
+        check(model.steps.map(\.id) == [agedStep.id, fileStep.id] && file.package.notebook.steps.map(\.id) == [agedStep.id, fileStep.id],
               "Removing a step writes through to the document")
         undo.undo()
-        check(model.steps.map(\.id) == [describeStep.id, agedStep.id] && file.package.notebook.steps.count == 2,
+        check(model.steps.map(\.id) == [describeStep.id, agedStep.id, fileStep.id] && file.package.notebook.steps.count == 3,
               "Undo puts the step back where it was")
         undo.undo()
-        check(model.missingCodes == ["NA"] && file.package.notebook.missingCodes == ["NA"],
-              "Undo restores the missing codes too")
+        check(model.missingCodes.isEmpty && !undo.canUndo,
+              "A run clears Undo, so nothing from before it can be taken back")
         host.layoutSubtreeIfNeeded()
+
+        // MARK: A step runs once, and its output is kept as it ran
+
+        let firstOutput = model.outputs[fileStep.id]
+        check(file.package.outputs.map(\.stepID) == [fileStep.id] && firstOutput?.step == fileStep
+              && firstOutput?.missingCodes == [] && firstOutput?.kernelVersion == AnalysisKernel.version,
+              "Running a step saves its output with the step and codes it ran under")
+        await model.typesInferred()
+        check(firstOutput.map(model.staleness) == [], "An output of the data as it stands isn't marked")
+        await model.run(fileStep)
+        check(model.outputs[fileStep.id] == firstOutput && file.package.outputs.count == 1,
+              "A step that has run doesn't run again")
+        check(!model.canRun(fileStep), "And says so")
+
+        let savedOutputs = try NotebookPackage(file.package.fileWrapper(reusing: nil))
+        check(savedOutputs == file.package && savedOutputs.outputs.first?.result == firstOutput?.result,
+              "Outputs are saved in the package and read back unchanged")
+        check(try NotebookPackage(NotebookPackage().fileWrapper(reusing: nil)).outputs.isEmpty
+              && NotebookPackage().fileWrapper(reusing: nil).fileWrappers?[NotebookPackage.outputName] == nil,
+              "A notebook with no outputs writes no output file")
+
+        var sampleTable = try await model.table(for: "sample.csv")
+        sampleTable.rows[0][0] = "c"
+        undo.beginUndoGrouping()
+        model.updateDataset("sample.csv", to: sampleTable)
+        model.setMissingCodes(["NA"])
+        undo.endUndoGrouping()
+        await model.typesInferred()
+        let reasons = firstOutput.map(model.staleness) ?? []
+        check(reasons.count == 2 && reasons[0].contains("has changed") && reasons[1].contains("missing values"),
+              "Once its data and codes move on, the output says so")
+        check(model.outputs[fileStep.id] == firstOutput, "But is never redrawn")
+
+        undo.beginUndoGrouping()
+        model.runAgainAsNewStep(fileStep)
+        undo.endUndoGrouping()
+        let again = model.steps.last!
+        for _ in 0..<500 where model.outputs[again.id] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        check(again.id != fileStep.id && again.operation == fileStep.operation && model.steps.count == 4,
+              "Run Again adds a copy of the step at the end")
+        check(model.outputs[again.id]?.result.tables[0].rows.count == 3 && (model.outputs[again.id].map(model.staleness) ?? ["x"]).isEmpty,
+              "Which runs on the data as it is now")
+
+        undo.beginUndoGrouping()
+        model.remove(fileStep.id)
+        undo.endUndoGrouping()
+        check(model.outputs[fileStep.id] == nil && !file.package.outputs.contains { $0.stepID == fileStep.id }
+              && undo.undoActionName == "Remove Step and Output",
+              "Removing a step that ran deletes its output with it")
+        undo.undo()
+        check(model.outputs[fileStep.id] == firstOutput && file.package.outputs.map(\.stepID) == [fileStep.id, again.id],
+              "Undo puts both back, the output in its place in the log")
 
         // MARK: Datasets come in as copies, and go out undoably
 
@@ -257,13 +318,14 @@ struct AnalysisIntegrationChecks {
         try Data("x\n9\n".utf8).write(to: incoming[0])
         try Data("v\na\n1\nNA\n2\n".utf8).write(to: incoming[1])
         try Data().write(to: incoming[2])
+        let sampleBefore = file.package.datasets["sample.csv"]
         undo.beginUndoGrouping()
         let problems = await model.importDatasets(incoming)
         undo.endUndoGrouping()
         check(Set(model.availableDatasets) == ["codes.csv", "sample.csv", "sample 2.csv"],
               "Imports are copied in, and a taken name gets a number rather than replacing a table")
         check(problems?.contains("empty.csv") == true, "A file with no header row is refused, and says which")
-        check(file.package.datasets["sample.csv"] == Data("g,v\na,1\nb,2\na,3\n".utf8),
+        check(file.package.datasets["sample.csv"] == sampleBefore,
               "The table already in the notebook is untouched")
         try FileManager.default.removeItem(at: incoming[1])
         check(model.availableDatasets.contains("codes.csv"), "A copy outlives the file it came from")
@@ -361,9 +423,10 @@ struct AnalysisIntegrationChecks {
 
         // The grid's selection, with a cell edit still open, is what the edit menu acts on.
         let shapeSession = EditorSession()
-        let gridHost = NSHostingView(rootView: CSVPreviewView(table: CSVEngine.parse(shapeText()), session: shapeSession) {
-            shaped.updateDataset("shape.csv", to: $0)
-        }.frame(width: 400, height: 300))
+        shaped.setRules(column: 0, direction: nil, filter: .init(), in: "shape.csv")
+        let shapeDataset = try await shaped.dataset(for: "shape.csv")
+        let gridHost = NSHostingView(rootView: CSVPreviewView(dataset: shapeDataset, session: shapeSession)
+            .frame(width: 400, height: 300))
         let gridWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
                                   styleMask: [.titled], backing: .buffered, defer: false)
         gridWindow.isReleasedWhenClosed = false
@@ -371,10 +434,14 @@ struct AnalysisIntegrationChecks {
         gridWindow.makeKeyAndOrderFront(nil)
         defer { gridWindow.close() }
         gridHost.layoutSubtreeIfNeeded()
-        let typed = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                     windowNumber: gridWindow.windowNumber, context: nil,
-                                     characters: "7", charactersIgnoringModifiers: "7", isARepeat: false, keyCode: 26)!
-        shapeSession.csvGrid?.keyDown(with: typed)
+        func nativeTable(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            return view.subviews.lazy.compactMap { nativeTable(in: $0) }.first
+        }
+        let shapeGrid = nativeTable(in: gridHost)!
+        shapeGrid.editColumn(0, row: 0, with: nil, select: true)
+        let shapeEditor = gridWindow.firstResponder as! NSTextView
+        shapeEditor.insertText("7", replacementRange: shapeEditor.selectedRange())
         var selection: (row: Int?, column: Int)?
         edit { selection = shapeSession.csvSelection() }
         check(selection?.row == 0 && selection?.column == 0, "The selected cell is read in file rows and columns")
@@ -438,6 +505,17 @@ struct AnalysisIntegrationChecks {
         typedEdit { typedModel.setMissingCodes([]) }
         await typedModel.typesInferred()
         check(typedModel.inferredTypes["typed.csv"]?[1] == .character, "Once NA isn't missing, it is text in a number column")
+        typedEdit { typedModel.setColumnType(.factor, column: 0, in: "typed.csv") }
+        var copyName: String?
+        typedEdit { copyName = typedModel.duplicateDataset("typed.csv") }
+        check(copyName == "typed copy.csv" && typedFile.package.datasets["typed copy.csv"] == typedFile.package.datasets["typed.csv"],
+              "Duplicate copies the dataset's bytes under a Finder-style name")
+        check(typedFile.package.notebook.columnTypes["typed copy.csv"] == [0: .factor], "And the types the user set")
+        typedEdit { copyName = typedModel.duplicateDataset("typed.csv") }
+        check(copyName == "typed copy 2.csv", "A second copy is numbered")
+        typedUndo.undo()
+        typedUndo.undo()
+        check(typedModel.availableDatasets == ["typed.csv"], "Undo takes the copies back out")
         typedEdit { typedModel.removeDatasets(["typed.csv"]) }
         await typedModel.typesInferred()
         check(typedModel.inferredTypes["typed.csv"] == nil, "A removed dataset's read types go with it")
@@ -467,7 +545,7 @@ struct AnalysisIntegrationChecks {
         check(weights.cells == ["", "30", "35", "0"] && weights.summary == DataTransform.Summary(cases: 4, blank: 1, notNumbers: 1),
               "A cell that isn't a number is blank in the result, and counted apart from missing")
         check(try computed("id / (id - id)") == ["", "", "", ""], "Dividing by zero is missing, not infinity")
-        for (formula, message) in [("", "Type a formula"), ("score +", "ends too soon"), ("height * 2", "No column is named “height”"),
+        for (formula, message) in [("", "Enter syntax to compute"), ("score +", "Incomplete syntax"), ("height * 2", "No variable is named “height”"),
                                    ("SQRT(1, 2)", "SQRT takes 1 argument"), ("FOO(1)", "no function FOO"),
                                    ("(1 + 2", "Expected “)”"), ("\"open", "closing quote"), ("1 2", "Unexpected “2”")] {
             do {
@@ -627,7 +705,7 @@ struct AnalysisIntegrationChecks {
         check(try NotebookPackage(hostile).datasets.isEmpty, "Only plain .csv files in the package are datasets")
         check(UTType.writerTexNotebook.conforms(to: .package), "A notebook is a package Finder shows as one file")
 
-        // MARK: Changing the vocabulary re-runs what has already run
+        // MARK: Changing the vocabulary re-runs what failed, and marks what ran
 
         let codesStep = AnalysisStep(dataset: "codes.csv",
                                      operation: .describe(columns: [ColumnReference(index: 0, name: "v")]))
@@ -647,12 +725,16 @@ struct AnalysisIntegrationChecks {
               "With no codes declared, the NA row is unusable and nothing is missing")
 
         reopened.setMissingCodes(["NA"])
-        for _ in 0..<100 where reopened.results[codesStep.id]?.tables[0].rows[0][2] == .count(0) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let after = reopened.results[codesStep.id]?.tables[0].rows[0]
+        try await Task.sleep(for: .milliseconds(200))
+        check(reopened.results[codesStep.id]?.tables[0].rows[0] == before
+              && reopened.outputs[codesStep.id].map(reopened.staleness)?.contains { $0.contains("missing values") } == true,
+              "Declaring NA leaves the output as it ran, marked as computed under other codes")
+        reopened.runAgainAsNewStep(codesStep)
+        let recounted = reopened.steps.last!
+        for _ in 0..<500 where reopened.outputs[recounted.id] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let after = reopened.results[recounted.id]?.tables[0].rows[0]
         check(after?[2] == .count(1) && after?[3] == .count(1),
-              "Declaring NA re-runs the step and moves that row from unusable to missing")
+              "Running it again as a new step moves that row from unusable to missing")
         check(reopened.results[neverRun.id] == nil && reopened.failures[neverRun.id] == nil,
               "A step that has never run is not started by a vocabulary change")
 
@@ -804,8 +886,8 @@ struct AnalysisIntegrationChecks {
         let levene = welch.tables[2].rows[0]
         check(near(levene[0], 5.6771569792904995) && levene[1] == .count(1) && levene[2] == .count(9),
               "Levene's test matches an ANOVA on absolute deviations from the group means")
-        check(welch.tables[2].caption?.contains("does not decide the test for you") == true,
-              "And is offered as evidence, not as a rule")
+        check(welch.tables[2].caption?.hasPrefix("Levene's test for equal variances") == true,
+              "And is captioned as a test of equal variances")
 
         var wrongLevels = false
         do {
@@ -859,7 +941,7 @@ struct AnalysisIntegrationChecks {
         let twoWay = try AnalysisKernel.run(
             AnalysisStep(operation: .factorialANOVA(outcome: twoWayColumns.y, factors: [twoWayColumns.a, twoWayColumns.b])),
             on: snapshot(columns: ["y", "a", "b"], rows: twoWayRows))
-        check(twoWay.title == "Two-way ANOVA — y by a × b", "A two-factor ANOVA is titled two-way")
+        check(twoWay.title == "Two-Way ANOVA — y by a × b", "A two-factor ANOVA is titled two-way")
         let twoWayCells = twoWay.tables[0]
         check(twoWayCells.columns == ["a", "b", "N", "Mean", "SD"] && twoWayCells.rows.count == 6
               && twoWayCells.rows[0][0] == .text("hi") && twoWayCells.rows[0][1] == .text("p")

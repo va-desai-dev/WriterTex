@@ -79,7 +79,7 @@ nonisolated struct Citation: Codable, Identifiable, Equatable, Sendable {
     }
 
     var type: String { fields["type"]?.stringValue ?? "document" }
-    var title: String { fields["title"]?.stringValue ?? "Untitled" }
+    var title: String { fields["title"]?.stringValue ?? String(localized: "Untitled") }
     var containerTitle: String? { fields["container-title"]?.stringValue }
     var publisher: String? { fields["publisher"]?.stringValue }
     var doi: String? { fields["DOI"]?.stringValue }

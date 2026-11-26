@@ -13,7 +13,8 @@ two kinds, and neither shows the other's tools.
 ## Manuscripts and their bibliography
 
 A `.wrtx` is a single file: the manuscript's native rich text plus the styles
-RTF cannot express (heading levels, code and citation spans). A manuscript
+RTF cannot express (heading levels, code and citation spans, and the font
+family the author picked for a run in the toolbar). A manuscript
 cites from exactly one `.bib`, which can be anywhere on the Mac. Choose it, or
 create a new one, from the References inspector; choosing it is an undoable
 edit that is saved with the manuscript.

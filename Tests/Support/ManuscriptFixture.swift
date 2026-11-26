@@ -3,7 +3,7 @@ import AppKit
 
 /// A WriterTex document built from Markdown, the shorthand checks write fixtures in.
 @MainActor func manuscript(_ markdown: String, baseURL: URL? = nil) -> NSAttributedString {
-    MarkdownRichText(baseURL: baseURL, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen)).load(markdown)
+    MarkdownRichText(baseURL: baseURL, style: MarkdownStyleSheet.editor(.screen)).load(markdown)
 }
 
 /// `manuscript(_:)` encoded as a `.wrtx` file holds it.
@@ -32,7 +32,7 @@ extension FileBrowserModel {
     var reopened: NSAttributedString {
         let data = committedRichData
         let document = MarkdownRichText(baseURL: selectedFile?.deletingLastPathComponent(),
-                                        style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+                                        style: MarkdownStyleSheet.editor(.screen))
         return data.isEmpty ? NSAttributedString() : (try? ManuscriptDocument.decode(data, using: document)) ?? NSAttributedString()
     }
 }

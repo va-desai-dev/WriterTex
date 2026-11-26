@@ -11,6 +11,8 @@ struct RichMarkdownEditor: NSViewRepresentable {
     var fileURL: URL?
     /// Read here, so the view that makes the editor follows Appearance changes.
     var palette = ManuscriptPalette.screen
+    /// The paragraph styles the document redefined.
+    var styles = DocumentStyles()
     /// A document window's, so typing marks the document edited and Edit ▸ Undo
     /// reaches it. Without one the editor keeps its own.
     var undoManager: UndoManager?
@@ -21,28 +23,35 @@ struct RichMarkdownEditor: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> EditorScrollContainer {
         let textView = MarkdownRichTextView(usingTextLayoutManager: false)
         let scrollView = NSScrollView()
         textView.document = MarkdownRichText(baseURL: fileURL?.deletingLastPathComponent(),
-                                             style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+                                             style: MarkdownStyleSheet.editor(.screen, styles: styles))
+
         textView.isRichText = true
         textView.allowsUndo = true
         textView.usesFontPanel = false
         textView.drawsBackground = false
-        // Keep transparent text/selection repainting on an AppKit-owned surface.
-        textView.wantsLayer = true
-
+        // The page is paper, light whatever the app's appearance. Only the
+        // scroll view carries it, so the toolbar backing follows the window.
+        scrollView.appearance = NSAppearance(named: .aqua)
+        // No layer of its own: the transparent text and selection draw into the
+        // clip view's page, which repaints them cleanly.
+        textView.importsGraphics = true
+        scrollView.wantsLayer = true
+        scrollView.contentView.wantsLayer = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
-
         textView.allowsDocumentBackgroundColorChange = true
-
-        textView.textContainerInset = NSSize(width: 60, height: 12)
+        textView.textContainerInset.width = 60
+        textView.textContainerInset.height = 24
         textView.isVerticallyResizable = true
+        textView.writingToolsBehavior = .limited
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        scrollView.backgroundColor = palette.page
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: 10_000_000)
         // AppKit owns wrapping and vertical growth as the scroll view resizes.
         textView.textContainer?.containerSize = NSSize(width: 0, height: 10_000_000)
@@ -50,20 +59,25 @@ struct RichMarkdownEditor: NSViewRepresentable {
         textView.textContainer?.heightTracksTextView = false
         // Native contiguous layout keeps document height stable while scrolling.
         textView.layoutManager?.allowsNonContiguousLayout = false
-
-
+        textView.layoutManager?.backgroundLayoutEnabled = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.scrollsDynamically = true
-        scrollView.drawsBackground = false
+        // The clip view paints the page, so it runs under the toolbar and
+        // bottom bar with the text instead of coming from a SwiftUI backdrop.
+        scrollView.drawsBackground = true
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.documentView = textView
         // SwiftUI's safe area doesn't reach AppKit; insets come from `bottomInset`.
-        scrollView.automaticallyAdjustsContentInsets = false
-        applyInsets(to: scrollView)
+        scrollView.automaticallyAdjustsContentInsets = true
+        scrollView.additionalSafeAreaInsets.bottom = 32
+        scrollView.scrollerInsets = .init(top: 0, left: 0, bottom: 0, right: 0)
+        
 
         context.coordinator.textView = textView
         textView.onInsertCitation = { [weak coordinator = context.coordinator] in coordinator?.showInsertionPanel() }
+        textView.onStylesChange = { [weak coordinator = context.coordinator] in coordinator?.saveStyles($0) }
+        session.onJumpToLocation = { [weak coordinator = context.coordinator] in coordinator?.jump(to: $0) }
         textView.delegate = context.coordinator
         textView.textStorage?.delegate = context.coordinator
         context.coordinator.load(richData)
@@ -75,35 +89,37 @@ struct RichMarkdownEditor: NSViewRepresentable {
             context.coordinator.updateFormattingState()
             if editorIsFocused { textView.window?.makeFirstResponder(textView) }
         }
-        return scrollView
+        return EditorScrollContainer(scrollView: scrollView)
     }
 
-    func updateNSView(_ nsView: NSScrollView, context: Context) {
+    func updateNSView(_ nsView: EditorScrollContainer, context: Context) {
         context.coordinator.parent = self
+        // Before a reload, so a re-hosted document decodes in its own styles.
+        // The inspector shows the styles' fonts and colors, so it follows a redefinition.
+        if context.coordinator.textView?.updateStyles(styles) == true { context.coordinator.updateFormattingState() }
+        // Re-claims the session if another editor took it over.
+        session.onJumpToLocation = { [weak coordinator = context.coordinator] in coordinator?.jump(to: $0) }
         if richData != context.coordinator.richData || model.hostRevision != context.coordinator.hostRevision {
             context.coordinator.load(richData)
         }
         context.coordinator.textView?.updatePalette(palette)
-        applyInsets(to: nsView)
+        applyPage(to: nsView.scrollView)
         // A re-hosted document detaches the editor until it loads the new one.
         model.attachPendingMarkdown(context.coordinator)
     }
 
-    /// Scroll room past the last line, so text typed at the end of the
-    /// manuscript sits clear of the bar instead of flush against it.
-    private static let overscroll: CGFloat = 96
-
-    /// Text and scroller both stop above the bar, but the clip view still
-    /// spans it, so lines scroll underneath. The text also gets `overscroll`
-    /// beyond the bar; the scroller doesn't need it.
-    private func applyInsets(to scrollView: NSScrollView) {
-        let textInset = bottomInset + Self.overscroll
-        guard scrollView.contentInsets.bottom != textInset else { return }
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: textInset, right: 0)
-        scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+    /// Swaps the page color only when it draws differently; a fresh `NSColor`
+    /// for the same theme color would otherwise repaint the whole clip view.
+    /// Resolved in the page's appearance, after it has been applied.
+    private func applyPage(to scrollView: NSScrollView) {
+        var unchanged = false
+        scrollView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            unchanged = scrollView.backgroundColor.usingColorSpace(.sRGB) == palette.page.usingColorSpace(.sRGB)
+        }
+        if !unchanged { scrollView.backgroundColor = palette.page }
     }
 
-    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: EditorScrollContainer, coordinator: Coordinator) {
         // Hands over edits when the view goes.
         coordinator.parent.model.commitPendingMarkdown()
         coordinator.parent.model.detachPendingMarkdown(coordinator)
@@ -129,6 +145,11 @@ struct RichMarkdownEditor: NSViewRepresentable {
 
         func undoManager(for view: NSTextView) -> UndoManager? { parent.undoManager ?? editorUndoManager }
 
+        /// Saves styles Update Style redefined, undoing with the text it cleared.
+        func saveStyles(_ styles: DocumentStyles) {
+            parent.model.setStyles(styles, undoManager: parent.undoManager ?? editorUndoManager, coalescing: false)
+        }
+
         func load(_ richData: Data) {
             guard let textView, let storage = textView.textStorage else { return }
             let loaded: NSAttributedString
@@ -143,14 +164,48 @@ struct RichMarkdownEditor: NSViewRepresentable {
             self.richData = richData
             hostRevision = parent.model.hostRevision
             isEdited = false
+
             isLoading = true
+            storage.beginEditing()
             storage.setAttributedString(loaded)
+            storage.normalizeTablesOnLoad(using: textView.document.style)
+            storage.endEditing()
+
+            if let tc = textView.textContainer, let lm = textView.layoutManager {
+                let usableWidth = max(100, textView.frame.size.width - (textView.textContainerInset.width * 2))
+                tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
+                lm.textContainerChangedGeometry(tc)
+            }
             isLoading = false
+
             (parent.undoManager ?? editorUndoManager).removeAllActions()
             textView.setSelectedRange(NSRange(location: 0, length: 0))
             textView.typingAttributes = storage.length > 0
                 ? storage.attributes(at: 0, effectiveRange: nil) : textView.document.style.bodyAttributes
             updateFormattingState()
+        }
+
+        /// Puts the caret at `location` and scrolls its line near the top of the view.
+        func jump(to location: Int) {
+            guard let textView else { return }
+            let range = NSRange(location: min(location, textView.string.utf16.count), length: 0)
+            textView.setSelectedRange(range)
+            textView.window?.makeFirstResponder(textView)
+
+            guard let scrollView = textView.enclosingScrollView,
+                  let layoutManager = textView.layoutManager,
+                  let textContainer = textView.textContainer else {
+                textView.scrollRangeToVisible(range)
+                return
+            }
+            layoutManager.ensureLayout(forCharacterRange: range)
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            // Text runs under the toolbar, so land the heading below its inset.
+            let topInset = scrollView.contentInsets.top
+            let targetY = max(-topInset, rect.minY + textView.textContainerOrigin.y - topInset - 24)
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
         }
 
         func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
@@ -179,7 +234,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             let copy = NSMenuItem(title: "Copy Citation", action: #selector(copyCitation(_:)), keyEquivalent: "")
             copy.target = self
             copy.representedObject = (storage.string as NSString).substring(with: range)
-            menu.insertItem(.separator(), at: 0)
+            // A citation's menu holds only citation commands.
             menu.removeAllItems()
             // Offered only when the marker resolves, so the item never opens on nothing.
             let entries = parent.session.entries(cited: copy.representedObject as? String ?? "")
@@ -187,10 +242,10 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 let open = NSMenuItem(title: "Inspect Citation", action: #selector(openCitation(_:)), keyEquivalent: "")
                 open.target = self
                 open.representedObject = CitedEntries(range: range, entries: entries)
-                menu.insertItem(open, at: 0)
+                menu.addItem(open)
             }
-            menu.insertItem(copy, at: 1)
-            menu.insertItem(select, at: 2)
+            menu.addItem(copy)
+            menu.addItem(select)
             return menu
         }
 
@@ -333,5 +388,40 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 parent.session.updateFormattingState(from: textView)
             }
         }
+    }
+}
+
+
+/// Keeps the scrolling document and its toolbar backing in the same native pane.
+final class EditorScrollContainer: NSView {
+    let scrollView: NSScrollView
+    private let toolbarBacking: NSView
+
+    init(scrollView: NSScrollView) {
+        self.scrollView = scrollView
+        toolbarBacking = NSHostingView(rootView: Color.clear.background(.bar).allowsHitTesting(false))
+        super.init(frame: .zero)
+        // The viewport stays below the toolbar, but document drawing continues
+        // behind its material. The pane clips the result at its own boundary.
+        clipsToBounds = true
+        scrollView.clipsToBounds = false
+        scrollView.contentView.clipsToBounds = false
+        addSubview(scrollView)
+        addSubview(toolbarBacking)
+        scrollView.translatesAutoresizingMaskIntoConstraints = true
+        scrollView.autoresizingMask = [.width, .height]
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layout() {
+        super.layout()
+        let height = safeAreaInsets.top
+        scrollView.frame = NSRect(x: bounds.minX, y: bounds.minY,
+                                  width: bounds.width, height: max(0, bounds.height - height))
+        toolbarBacking.frame = NSRect(x: bounds.minX, y: bounds.maxY - height,
+                                      width: bounds.width, height: height)
+        toolbarBacking.isHidden = height == 0
     }
 }

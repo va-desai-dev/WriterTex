@@ -2,41 +2,36 @@ import SwiftUI
 
 
 struct WorkspacePane: View {
-    let model: FileBrowserModel
+    @Bindable var model: FileBrowserModel
+    /// Owned by the enclosing SwiftUI view and shared with the header and
+    /// footer, which drive and read this editor's text view.
+    let session: EditorSession
     var bibliography: BibLibrary? = nil
-    @State var session = EditorSession()
-    /// Where manuscript exports go: the project's output folder. Nil exports beside the document.
-    var outputDirectory: (@MainActor @Sendable () async throws -> URL)? = nil
-    @State private var showsExport = false
-    /// Whether the editor draws text in the card color on a foreground-colored page.
-    @Binding var invertsDocumentColors: Bool
+    /// Swaps text and background: card-colored text on a foreground-colored page.
+    @State private var editorIsFocused = true
+    /// How far a bottom `safeAreaBar` overlaps the editor.
+    @State private var bottomInset: CGFloat = 0
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        FileViewer(model: model, session: session, bibliography: bibliography,
-                   invertsColors: invertsDocumentColors)
-            .paneBar(.top) {
-                PaneBar {
-                    EditorSaveButton(model: model)
-                    EditorDocumentTitle(model: model)
-                    Spacer()
-                    DocumentBackgroundColorButton(isInverted: $invertsDocumentColors)
-                    RTFTools(session: session)
-                    Button { showsExport = true } label: {
-                        Label("Export", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.glassButton)
-                    .help("Export Manuscript")
-                } accessory: {
-                    EditorFindBar(session: session)
-                }
-            }
-
-            .sheet(isPresented: $showsExport) {
-                ManuscriptExportSheet(
-                    model: model,
-                    bibliography: bibliography,
-                    outputDirectory: outputDirectory
-                )
+        // A document keeps its editor through Save As and renames.
+        RichMarkdownEditor(richData: model.richData, model: model,
+                           editorIsFocused: $editorIsFocused, session: session,
+                           fileURL: model.selectedFile,
+                           palette: .paper(model.pageColors),
+                           styles: model.styles,
+                           undoManager: undoManager,
+                           bottomInset: bottomInset)
+            // SwiftUI keeps a representable inside the safe area, so the
+            // NSScrollView would stop short of a bottom bar. Extending it lets
+            // the text run under the bar; the measured overlap becomes the
+            // scroll view's content inset so the last line still clears it.
+            .ignoresSafeArea(.container, edges: .bottom)
+            .ignoresSafeArea(.container, edges: .top)
+            // The editor's scroll view fills its own page from `palette.page`.
+            // Lets the editor resolve its citations to the project's entries.
+            .onChange(of: bibliography.map(ObjectIdentifier.init), initial: true) {
+                session.bibliography = bibliography
             }
     }
 }

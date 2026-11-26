@@ -47,12 +47,11 @@ struct PaneBar<Content: View, Accessory: View>: View {
                 content
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .center)
             .overlay(alignment: .bottom) { progressLine }
             if edge == .top && showsDivider { Divider() }
             accessory
         }
-        .background(AppTheme.shared.paneBackground)
     }
 
     @ViewBuilder

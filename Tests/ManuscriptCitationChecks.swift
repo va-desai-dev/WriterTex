@@ -39,7 +39,7 @@ import SwiftUI
         precondition(ManuscriptCitations.isLink(reopened.attribute(.link, at: range(marker).location, effectiveRange: nil)))
         precondition(storage.string.contains(marker) && !storage.string.contains("writertex-citation:"))
         let printed = ManuscriptPDF.manuscriptText(storage, baseURL: nil,
-            style: MarkdownStyleSheet(theme: .print, manuscript: .manuscript),
+            style: MarkdownStyleSheet.export(.manuscript),
             settings: ManuscriptExportSettings(), citations: nil).text
         precondition(printed.attribute(.link, at: range(marker).location, effectiveRange: nil) == nil)
         print("PASS: Citation clusters load as native links, survive RTFD, and stay ordinary citation text in export")
@@ -90,7 +90,8 @@ import SwiftUI
         let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         let menu = coordinator.textView(view, menu: nativeMenu, for: event, at: range(marker).location)!
-        precondition(menu.items.map(\.title).contains("Select Citation") && menu.items.map(\.title).contains("Native Item"))
+        precondition(menu.items.map(\.title) == ["Copy Citation", "Select Citation"],
+                     "An unresolved citation's menu holds only citation commands, without throwing")
         let copy = menu.items.first { $0.title == "Copy Citation" }!
         precondition(copy.representedObject as? String == marker)
         let select = menu.items.first { $0.title == "Select Citation" }!
@@ -98,7 +99,7 @@ import SwiftUI
         precondition(view.selectedRange() == range(marker))
         precondition(coordinator.textView(view, clickedOnLink: link(marker)!, at: range(marker).location))
         precondition(!coordinator.textView(view, clickedOnLink: URL(string: "https://example.com")!, at: 0))
-        print("PASS: Native citation menu selects/copies the marker, retains standard items, and consumes internal link clicks")
+        print("PASS: Citation menu selects/copies the marker, holds only citation commands, and consumes internal link clicks")
 
         func waitUntil(line: Int = #line, _ condition: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -132,7 +133,7 @@ import SwiftUI
             return coordinator.citationPopover !== before && coordinator.citationPopover?.isShown == true
         }
         let resolvedMenu = coordinator.textView(view, menu: NSMenu(), for: event, at: range(marker).location)!
-        let open = resolvedMenu.items.first { $0.title == "Go to Citation" }!
+        let open = resolvedMenu.items.first { $0.title == "Inspect Citation" }!
         precondition(opensPopover { NSApp.sendAction(open.action!, to: open.target, from: open) })
         precondition(coordinator.citationPopover?.contentViewController is NSHostingController<CitationPopover>)
 
@@ -145,9 +146,9 @@ import SwiftUI
         precondition(session.entries(cited: marker).map(\.key) == ["smith2020"])
         library.select(nil)
         try await waitUntil { session.entries(cited: marker).isEmpty }
-        precondition(!coordinator.textView(view, menu: NSMenu(), for: event, at: range(marker).location)!.items.contains { $0.title == "Go to Citation" },
+        precondition(!coordinator.textView(view, menu: NSMenu(), for: event, at: range(marker).location)!.items.contains { $0.title == "Inspect Citation" },
                      "An unresolved citation offers nothing to open")
-        print("PASS: Citations resolve through a key index that follows the .bib, and Go to Citation opens a popover")
+        print("PASS: Citations resolve through a key index that follows the .bib, and Inspect Citation opens a popover")
 
         storage.setAttributedString(NSAttributedString(string: "😀 [@smith2020", attributes: view.document.style.bodyAttributes))
         view.setSelectedRange(NSRange(location: storage.length, length: 0))

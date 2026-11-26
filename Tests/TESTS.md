@@ -35,7 +35,9 @@ python3 Tests/run-checks.py <DerivedData> MarkdownFindIntegrationChecks.swift
 Mounts two Formatted (rich-text) editors with the production find bar,
 driven by the code editor's TextFinder. Fixtures are written in Markdown shorthand
 and imported, and results are compared as document outlines
-(`Tests/Support/ManuscriptFixture.swift`), never as Markdown. Checks that no syntax
+(`Tests/Support/ManuscriptFixture.swift`), never as Markdown. The shorthand is
+read only by `Tests/Support/MarkdownShorthand.swift`, through Foundation's parser
+and the app's own style sheet; the app itself never imports Markdown. Checks that no syntax
 is on screen, that typed delimiters apply inline formatting and survive reopening,
 while pasted plain text stays literal, that loading leaves the document unchanged,
 that editing a table cell changes only that cell and undo restores the document
@@ -77,11 +79,11 @@ them; pages are estimates rounded up at 250 words per page.
 Run the native grid checks:
 
 ```sh
-python3 Tests/run-checks.py <DerivedData> CSVIntegrationChecks.swift
+python3 Tests/run-checks.py <DerivedData> CSVIntegrationChecks.swift CSVDatasetChecks.swift
 ```
 
 This opens the notebook's dataset grid in a temporary window. It verifies
-double-click editing, the pending-edit flag, Return and Tab committing and
+native field editing, the pending-edit flag, Return and Tab committing and
 publishing the table, Escape cancellation, and serialization of quotes,
 delimiters, line breaks, and empty cells. Requires a logged-in macOS GUI session.
 
@@ -115,6 +117,8 @@ CSV integration checks also exercise analysis snapshots: committing pending cell
 edits, all versus filtered/sorted rows, stable source-row indices, numeric missing
 and invalid values, duplicate headers, short records, type hints, snapshot
 independence after edits, CSV serialization and closed-grid lifetime.
+`CSVDatasetChecks.swift` covers model-owned dataset identity, edits, sort mappings,
+undo/redo, short rows, and legacy `.wrstatx` open/edit/save/reopen without a UI.
 
 # Analysis notebook checks
 
@@ -256,6 +260,17 @@ python3 Tests/run-checks.py <DerivedData> ManuscriptSpacingChecks.swift
 Checks native line-height multipliers and paragraph spacing without fixed minimum
 line heights, preservation of legacy spacing defaults, native double spacing in
 manuscript exports, and Word's `w:line`/`w:before`/`w:after` values.
+
+# Manuscript font checks
+
+```sh
+python3 Tests/run-checks.py <DerivedData> ManuscriptFontChecks.swift
+```
+
+Checks that a family chosen in the editor shows on screen, leaves code monospaced,
+and survives saving and reopening the `.wrtx`; that every manual's export sets its
+own font over it; and that with Keep Editor Fonts on, PDF text and Word runs keep
+the chosen family while the rest takes the export font.
 
 # Manuscript responsiveness checks
 

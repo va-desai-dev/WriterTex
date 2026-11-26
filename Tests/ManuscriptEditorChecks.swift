@@ -27,7 +27,7 @@ import PDFKit
         defer { try? FileManager.default.removeItem(at: root) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 550), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: FileViewer(model: model, session: session))
+        window.contentView = NSHostingView(rootView: WorkspacePane(model: model, session: session))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(250))
@@ -212,6 +212,77 @@ import PDFKit
               "Embedded image pixels and size survive native storage")
         let imageWord = ManuscriptDOCX.render(roundTripFigure, baseURL: nil, title: "Figure", settings: ManuscriptExportSettings(), citations: nil).data
         check(String(decoding: imageWord, as: UTF8.self).contains("word/media/image1.png"), "Reopened images embed in Word exports")
+        view = session.findTextView as! MarkdownRichTextView
+        for (source, location, expected) in [("", 0, "\u{FFFC}\n\n"),
+                                             ("Before", 2, "Before\n\u{FFFC}\n\n"),
+                                             ("Before\nAfter", 2, "Before\n\u{FFFC}\nAfter"),
+                                             ("Before\n\nAfter", 7, "Before\n\u{FFFC}\nAfter")] {
+            reset(NSAttributedString(string: source, attributes: view.document.style.bodyAttributes))
+            view.setSelectedRange(NSRange(location: location, length: source == "Before" ? 2 : 0))
+            view.insertFigure(image: image, alt: "Blue & square", url: "/missing/source.png")
+            check(view.string == expected, "Figure occupies its own paragraph in \(source.debugDescription)")
+            let inserted = view.string
+            view.undoManager?.undo()
+            check(view.string == source, "Figure insertion undoes in one step")
+            view.undoManager?.redo()
+            check(view.string == inserted, "Figure insertion redoes in one step")
+        }
+        reset()
+        view.insertFigure(image: image, alt: "Blue & square", url: "/missing/source.png")
+        type("Following prose")
+        check(view.string == "\u{FFFC}\nFollowing prose\n" && view.typingAttributes[.attachment] == nil,
+              "Typing after a figure uses a separate body paragraph")
+        let savedFigure = try ManuscriptDocument.decode(ManuscriptDocument.encode(view.textStorage!), using: view.document)
+        let savedWord = ManuscriptDOCX.render(savedFigure, baseURL: nil, title: "Figure", settings: ManuscriptExportSettings(), citations: nil).data
+        let wordXML = String(decoding: savedWord, as: UTF8.self)
+        check(wordXML.contains("word/media/image1.png") && wordXML.contains("descr=\"Blue &amp; square\""),
+              "Word embeds saved figure pixels and escaped alt text without its source file")
+        let figurePDF = ManuscriptPDF.render(savedFigure, baseURL: nil, title: "Figure", settings: ManuscriptExportSettings(), citations: nil).data
+        let figurePDFDocument = PDFDocument(data: figurePDF)
+        let page = figurePDFDocument?.page(at: 0)
+        let thumbnail = page?.thumbnail(of: NSSize(width: 612, height: 792), for: .mediaBox)
+        let bitmap = thumbnail?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+        _ = bitmap?.colorAt(x: 0, y: 0) // Materialize the lazily decoded thumbnail before reading its dimensions.
+        var bluePixels = 0
+        if let bitmap {
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                       color.blueComponent > color.redComponent + 0.3 && color.blueComponent > color.greenComponent + 0.3 { bluePixels += 1 }
+                }
+            }
+        }
+        try figurePDF.write(to: URL(fileURLWithPath: "/tmp/WriterTex-figure-check.pdf"))
+        check(bluePixels > 20 && page?.string?.contains("Following prose") == true,
+              "PDF visibly renders the saved figure and following text")
+        withExtendedLifetime(figurePDFDocument) {}
+        let wide = NSImage(size: NSSize(width: 2000, height: 1000))
+        reset()
+        view.insertFigure(image: wide, alt: "Wide", url: "")
+        let fitted = view.textStorage!.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment
+        check(fitted!.bounds.width <= view.textContainer!.containerSize.width && fitted!.bounds.width / fitted!.bounds.height == 2,
+              "Figure bounds fit the editor while preserving aspect ratio")
+        let originalBounds = fitted!.bounds
+        for width: CGFloat in [240, 600, 1600] {
+            let container = NSTextContainer(size: CGSize(width: width, height: 1000))
+            let bounds = fitted!.attachmentBounds(for: container, proposedLineFragment: CGRect(x: 0, y: 0, width: width, height: 1000),
+                                                  glyphPosition: .zero, characterIndex: 0)
+            check(bounds.width <= width - 2 * container.lineFragmentPadding && bounds.width <= originalBounds.width
+                  && bounds.width / bounds.height == 2, "Figure fits narrow and full-screen layouts without ballooning")
+        }
+        let editorSize = view.frame.size
+        for width: CGFloat in [750, 350, 1600] {
+            view.setFrameSize(NSSize(width: width, height: editorSize.height))
+            let container = view.textContainer!
+            view.layoutManager!.ensureLayout(for: container)
+            let visibleBounds = view.layoutManager!.boundingRect(forGlyphRange: NSRange(location: 0, length: 1), in: container)
+            check(visibleBounds.width <= container.containerSize.width && visibleBounds.width <= originalBounds.width + 1,
+                  "Native figure layout fits a \(Int(width))-point editor")
+        }
+        view.setFrameSize(editorSize)
+        check(fitted!.bounds == originalBounds, "Responsive layout leaves saved bounds unchanged")
+        check(savedFigure.attribute(.attachment, at: 0, effectiveRange: nil) is ManuscriptFigureAttachment,
+              "Reopened figures retain responsive layout")
         let empty = try ManuscriptDocument.decode(ManuscriptDocument.encode(NSAttributedString()), using: view.document)
         check(empty.length == 0, "Empty manuscripts round-trip")
         do {

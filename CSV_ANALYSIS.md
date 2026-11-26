@@ -1,8 +1,10 @@
 # The CSV analysis bridge
 
-`EditorSession.csvAnalysisSnapshot(scope:)` is how data leaves the grid. It
-commits an active cell edit before reading storage, so the input contains the
-latest edits rather than only the saved file.
+`CSVDataset.analysisSnapshot(scope:)` captures data independently of a table view.
+`NotebookModel` retains each dataset, including its editable cells, row arrangement,
+and variable types. Closing or rebuilding a view does not discard that dataset.
+`EditorSession.csvAnalysisSnapshot(scope:)` first commits the native table's field
+editor, then asks the dataset for a snapshot so toolbar actions include pending edits.
 
 ```swift
 let input = try session.csvAnalysisSnapshot(scope: .visibleRows)
@@ -38,8 +40,8 @@ so. Paired calculations must handle missingness jointly across columns rather
 than compacting each column independently.
 
 Type choices currently describe intent only. They do not coerce cells, drop
-`Skip` columns, or validate `Integer`/date/factor semantics. They live with the
-open grid and are not encoded into the CSV or persisted across reopening.
+`Skip` columns, or validate `Integer`/date/factor semantics. Explicit types are saved in the notebook's existing `columnTypes` metadata;
+inferred types are recomputed. Neither changes the raw CSV values.
 
 The preview header's **Data** menu provides all-row and filtered-row CSV copy
 actions built on this API.
@@ -50,3 +52,20 @@ actions built on this API.
 steps, a native statistics kernel, a project sidecar, and the notebook pane.
 R and Python execution remain a separate future layer, and the step values are
 shaped so it can reuse them rather than replace them.
+
+## Native table and file compatibility
+
+The table adapter uses `NSTableView` for row selection, column resizing/reordering,
+headers, and editing. Case numbers appear in an unlabelled, pinned native scroll-view ruler.
+They follow original record positions through sorting/filtering and are never
+dataset columns or serialized values. Sort/filter operations belong to the dataset; view updates
+reload rows only when its revision changes. Undo and reshaping update the same
+model-owned dataset instead of remounting the grid.
+
+The `.wrstatx` format remains version 1: `notebook.json` plus CSV files in
+`Datasets/`. Existing legacy decoding (including absent `columnTypes`) remains in
+place. No file migration is required for this in-memory refactor. Compatibility
+checks open a literal legacy package, edit it without any UI, exercise undo/redo,
+and save/reopen it while verifying untouched CSV bytes are preserved.
+Saving carries over anything else at the package's top level untouched, so parts
+a later version adds survive being opened and saved by an earlier one.

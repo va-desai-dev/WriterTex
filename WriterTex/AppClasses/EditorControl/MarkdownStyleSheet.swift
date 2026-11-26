@@ -13,10 +13,10 @@ struct ManuscriptStyle: Codable, Equatable {
 
         var title: String {
             switch self {
-            case .left: "Left"
-            case .center: "Center"
-            case .right: "Right"
-            case .justified: "Justified"
+            case .left: String(localized: "Left", comment: "Text alignment.")
+            case .center: String(localized: "Center", comment: "Text alignment.")
+            case .right: String(localized: "Right", comment: "Text alignment.")
+            case .justified: String(localized: "Justified", comment: "Text alignment.")
             }
         }
 
@@ -80,6 +80,10 @@ struct ManuscriptStyle: Codable, Equatable {
 
     /// Font family for body and headings; nil is the system font.
     var fontFamily: String?
+    /// Whether fonts the author chose in the editor survive export. The manuals
+    /// leave it off, so APA and the rest always set their own type.
+    var keepsEditorFonts = false
+    var keepsEditorParagraphStyles = false
     var body: Level
     /// Headings 1–6, in order.
     var headings: [Level]
@@ -109,6 +113,8 @@ struct ManuscriptStyle: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         fontFamily = try container.decodeIfPresent(String.self, forKey: .fontFamily)
+        keepsEditorFonts = try container.decodeIfPresent(Bool.self, forKey: .keepsEditorFonts) ?? false
+        keepsEditorParagraphStyles = try container.decodeIfPresent(Bool.self, forKey: .keepsEditorParagraphStyles) ?? false
         body = try container.decode(Level.self, forKey: .body)
         headings = try container.decode([Level].self, forKey: .headings)
         firstLineIndent = try container.decodeIfPresent(CGFloat.self, forKey: .firstLineIndent) ?? 0
@@ -189,27 +195,26 @@ struct ManuscriptPalette: Equatable {
     var link: NSColor
     var strikethroughColor: NSColor
     var highlightColor: NSColor
+    /// The page behind the text, which the editor's scroll view fills.
+    var page: NSColor
 
-    /// The editor's colors, following `AppTheme` and the user's overrides.
-    @MainActor static var screen: ManuscriptPalette {
-        let theme = AppTheme.shared
+    /// The editor's page: WriterTex paper, or the color the author chose. Like
+    /// a printed page, it ignores the app's appearance and theme. Text colors
+    /// the author chose come from the document's styles, over these.
+    static func paper(_ colors: PageColors = PageColors()) -> ManuscriptPalette {
+        let page = colors.page.flatMap { NSColor.sRGB(colorCode: $0) } ?? .hex("#FEFDFB")
+        let text = NSColor.hex("#40382A")
         return ManuscriptPalette(
-            bodyText: NSColor(theme.foreground),
-            mutedText: NSColor(theme.secondary),
-            link: NSColor(theme.accent),
-            strikethroughColor: NSColor(theme.foreground),
-            highlightColor: AppTheme.highlightColor)
+            bodyText: text,
+            mutedText: .hex("#6E6A60"),
+            link: .hex("#B8975E"),
+            strikethroughColor: text,
+            highlightColor: AppTheme.highlightColor,
+            page: page)
     }
 
-    /// `screen` with text and background swapped: text in the card color, to
-    /// sit on a page filled with the theme's foreground.
-    @MainActor static var screenInverted: ManuscriptPalette {
-        let theme = AppTheme.shared
-        var palette = screen
-        palette.bodyText = NSColor(theme.card)
-        palette.strikethroughColor = NSColor(theme.card)
-        return palette
-    }
+    /// WriterTex paper, for styling done away from a document's own colors.
+    static var screen: ManuscriptPalette { paper() }
 
     /// Ink on paper: fixed colors, whatever the app's appearance.
     static let print = ManuscriptPalette(
@@ -217,7 +222,8 @@ struct ManuscriptPalette: Equatable {
         mutedText: NSColor(white: 0.35, alpha: 1),
         link: .black,
         strikethroughColor: .black,
-        highlightColor: NSColor(srgbRed: 1, green: 0.93, blue: 0.55, alpha: 1))
+        highlightColor: NSColor(srgbRed: 1, green: 0.93, blue: 0.55, alpha: 1),
+        page: .white)
 }
 
 /// What a run means inline. Stored as `.markdownInline`; the font and decorations
@@ -229,6 +235,14 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     static let strikethrough = MarkdownInlineStyle(rawValue: 1 << 2)
     static let highlight = MarkdownInlineStyle(rawValue: 1 << 3)
     static let code = MarkdownInlineStyle(rawValue: 1 << 4)
+
+    /// Explicitly disabled inherited traits, persisted with the existing inline mask.
+    var suppressedTraits: Self { Self(rawValue: (rawValue >> 8) & 7) }
+    static let paragraphTraits: Self = [.strong, .emphasis, .strikethrough]
+
+    func effective(inherited: Self) -> Self {
+        union(inherited).subtracting(suppressedTraits).intersection([.paragraphTraits, .highlight, .code])
+    }
 
     init(rawValue: Int) { self.rawValue = rawValue }
     init(_ attributes: [NSAttributedString.Key: Any]) { self.init(rawValue: attributes[.markdownInline] as? Int ?? 0) }
@@ -244,10 +258,74 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
 /// geometry in the editor's storage all come from here, so the same document can
 /// be restyled for another theme or a manuscript without reparsing.
 @MainActor struct MarkdownStyleSheet: Equatable {
+    /// Who the text is laid out for. The two never share line metrics: the
+    /// editor and the exporters each derive their own from the same meaning.
+    enum Medium {
+        /// The live editor: whole-point line heights and spacing, so line
+        /// fragments land on pixel boundaries and fills and the selection
+        /// don't leave antialiased ghosts between lines.
+        case editor
+        /// PDF and Word: the style's exact line spacing multiple, as a word
+        /// processor sets it. Clears every metric the editor stored.
+        case export
+    }
+
     let theme: ManuscriptPalette
     let manuscript: ManuscriptStyle
+    let medium: Medium
     /// Fill behind code; nil is a tint of the theme's muted text.
     var codeBackground: NSColor?
+    /// The paragraph styles the manuscript redefined. Only the editor shows
+    /// them; exports set the type their manual asks for.
+    var styles = DocumentStyles()
+
+    init(theme: ManuscriptPalette, manuscript: ManuscriptStyle, medium: Medium, codeBackground: NSColor? = nil) {
+        self.theme = theme
+        self.manuscript = manuscript
+        self.medium = medium
+        self.codeBackground = codeBackground
+    }
+
+    /// The editor's sheet: the screen preset in `palette`, as `styles` redefine it.
+    static func editor(_ palette: ManuscriptPalette, styles: DocumentStyles = DocumentStyles()) -> Self {
+        var sheet = Self(theme: palette, manuscript: .screen, medium: .editor)
+        sheet.styles = styles
+        return sheet
+    }
+
+    /// The paragraph style a run belongs to: a quote, else its heading level or body.
+    static func styleKey(for attributes: [NSAttributedString.Key: Any]) -> ParagraphStyleKey {
+        let blocks = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks ?? []
+        if blocks.contains(where: { $0 is MarkdownQuoteBlock }) { return .quote }
+        return ParagraphStyleKey(heading: attributes[.markdownHeading] as? Int ?? 0)
+    }
+
+    /// How the document redefined the run's paragraph style; nothing outside the editor.
+    func paragraphStyle(for attributes: [NSAttributedString.Key: Any]) -> ParagraphStyleOverride {
+        medium == .editor ? styles[Self.styleKey(for: attributes)] : ParagraphStyleOverride()
+    }
+
+    /// The inline styles a paragraph style applies to all its text: the
+    /// document's choice, else the manuscript level's weight and slant.
+    func traits(of key: ParagraphStyleKey) -> MarkdownInlineStyle {
+        let level = manuscript.level(key.level)
+        let own = medium == .editor ? styles[key] : ParagraphStyleOverride()
+        var traits: MarkdownInlineStyle = []
+        if own.bold ?? level.bold { traits.insert(.strong) }
+        if own.italic ?? level.italic { traits.insert(.emphasis) }
+        if own.strikethrough ?? false { traits.insert(.strikethrough) }
+        return traits
+    }
+
+    /// The Body style's color: the document's text color.
+    var bodyColor: NSColor {
+        (medium == .editor ? styles[.body].color : nil).flatMap { NSColor.sRGB(colorCode: $0) } ?? theme.bodyText
+    }
+
+    /// An export's sheet: the author's style in ink on paper.
+    static func export(_ manuscript: ManuscriptStyle, codeBackground: NSColor? = nil) -> Self {
+        Self(theme: .print, manuscript: manuscript, medium: .export, codeBackground: codeBackground)
+    }
 
     /// Code is plain monospaced text on a fill, as in Notes: a writing document
     /// never runs the code editor's parsers.
@@ -261,12 +339,32 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     }
     private static var fonts: [FontKey: NSFont] = [:]
 
-    func baseFont(size: CGFloat) -> NSFont { font(size: size, traits: []) }
+    func baseFont(size: CGFloat) -> NSFont { font(size: size, traits: [], family: manuscript.fontFamily) }
 
-    private func font(size: CGFloat, traits: NSFontTraitMask) -> NSFont {
-        let key = FontKey(family: manuscript.fontFamily, size: size, traits: traits.rawValue)
+    /// The family a run is set in: the author's choice wherever this medium
+    /// honors it, else its paragraph style's, else the manuscript's. The editor
+    /// always shows the author's.
+    func fontFamily(for attributes: [NSAttributedString.Key: Any]) -> String? {
+        let chosen = medium == .editor || manuscript.keepsEditorFonts ? attributes[.manuscriptFont] as? String : nil
+        return chosen ?? paragraphStyle(for: attributes).fontFamily ?? manuscript.fontFamily
+    }
+
+    static let fontSizeRange: ClosedRange<CGFloat> = 1...512
+
+    func fontSize(for attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+        let chosen = medium == .editor || manuscript.keepsEditorFonts ? attributes[.manuscriptFontSize] as? CGFloat : nil
+        if let size = chosen ?? paragraphStyle(for: attributes).fontSize,
+           size.isFinite, Self.fontSizeRange.contains(size) { return size }
+        let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
+        if MarkdownInlineStyle(attributes).contains(.code) || block is MarkdownCodeBlock { return codeFont.pointSize }
+        return manuscript.level(attributes[.markdownHeading] as? Int ?? 0).size
+    }
+
+    private func font(size: CGFloat, traits: NSFontTraitMask, family: String?) -> NSFont {
+        let key = FontKey(family: family, size: size, traits: traits.rawValue)
         if let font = Self.fonts[key] { return font }
-        let base = manuscript.fontFamily.flatMap { NSFontManager.shared.font(withFamily: $0, traits: [], weight: 5, size: size) }
+        // A family no longer installed falls back to the system font, never to nothing.
+        let base = family.flatMap { NSFontManager.shared.font(withFamily: $0, traits: [], weight: 5, size: size) }
             ?? .systemFont(ofSize: size)
         let font = traits.isEmpty ? base : NSFontManager.shared.convert(base, toHaveTrait: traits)
         Self.fonts[key] = font
@@ -275,27 +373,46 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
 
     var bodyParagraphStyle: NSParagraphStyle { spaced(.default, heading: nil) }
 
-    /// Native paragraph metrics: TextKit owns font leading and fractional layout.
-    func spaced(_ paragraph: NSParagraphStyle, heading: Int?, isReference: Bool = false) -> NSParagraphStyle {
+    /// Paragraph metrics for `medium`. Export hands TextKit the style's multiple
+    /// and lets it lay out fractionally; the editor fixes each line to a whole
+    /// number of points instead, as a minimum so figures still grow their line.
+    func spaced(_ paragraph: NSParagraphStyle, heading: Int?, isReference: Bool = false, alignmentOverride: NSTextAlignment? = nil, isFigure: Bool = false, fontSize: CGFloat? = nil) -> NSParagraphStyle {
         let block = paragraph.textBlocks.last
         let level = manuscript.level(heading ?? 0)
         let code = block is MarkdownCodeBlock
         let multiple: CGFloat = code ? 1 : manuscript.lineSpacing
         // Cells, code and list items sit close; their blocks carry the margins.
-        let before: CGFloat = code || block is NSTextTableBlock || !paragraph.textLists.isEmpty ? 0 : level.spaceBefore
-        let after: CGFloat = code || block is NSTextTableBlock ? 0
+        var before: CGFloat = code || block is NSTextTableBlock || !paragraph.textLists.isEmpty ? 0 : level.spaceBefore
+        var after: CGFloat = code || block is NSTextTableBlock ? 0
             : paragraph.textLists.isEmpty ? level.spaceAfter : min(level.spaceAfter, 3)
+        let lineMultiple: CGFloat, minimumHeight: CGFloat
+        switch medium {
+        case .editor:
+            let font: NSFont = code ? codeFont : block is MarkdownRuleBlock ? .systemFont(ofSize: 4) : baseFont(size: fontSize ?? level.size)
+            lineMultiple = 0
+            minimumHeight = (ceil(font.ascender - font.descender + font.leading) * multiple).rounded()
+            before = before.rounded()
+            after = after.rounded()
+        case .export:
+            lineMultiple = multiple
+            minimumHeight = 0
+        }
         // Alignment and the first-line indent belong to prose and headings; lists,
         // blocks and references lay out their own lines.
         let prose = paragraph.textBlocks.isEmpty && paragraph.textLists.isEmpty && !isReference
-        let alignment = prose ? level.alignment.native : paragraph.alignment
-        let firstLine = prose ? (heading == nil ? manuscript.firstLineIndent : 0) : paragraph.firstLineHeadIndent
-        guard paragraph.minimumLineHeight != 0 || paragraph.lineHeightMultiple != multiple
+        let alignment = prose ? (alignmentOverride ?? level.alignment.native) : paragraph.alignment
+        let firstLine = prose ? (heading == nil && !isFigure ? manuscript.firstLineIndent : 0) : paragraph.firstLineHeadIndent
+        // Every line metric is compared, so one the other medium stored (or an
+        // older file carried) never survives into this one.
+        guard paragraph.minimumLineHeight != minimumHeight || paragraph.maximumLineHeight != 0 || paragraph.lineSpacing != 0
+                || paragraph.lineHeightMultiple != lineMultiple
                 || paragraph.paragraphSpacingBefore != before || paragraph.paragraphSpacing != after
                 || paragraph.alignment != alignment || paragraph.firstLineHeadIndent != firstLine else { return paragraph }
         let style = paragraph.mutableCopy() as! NSMutableParagraphStyle
-        style.lineHeightMultiple = multiple
-        style.minimumLineHeight = 0
+        style.lineHeightMultiple = lineMultiple
+        style.minimumLineHeight = minimumHeight
+        style.maximumLineHeight = 0
+        style.lineSpacing = 0
         style.paragraphSpacingBefore = before
         style.paragraphSpacing = after
         style.alignment = alignment
@@ -305,9 +422,10 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
 
     var bodyAttributes: [NSAttributedString.Key: Any] {
         [
-            .font: baseFont(size: manuscript.body.size),
-            .foregroundColor: theme.bodyText,
-            .paragraphStyle: bodyParagraphStyle
+            .font: font(for: [:]),
+            .foregroundColor: bodyColor,
+            .paragraphStyle: spaced(.default, heading: nil,
+                                    alignmentOverride: styles[.body].alignment.flatMap(NSTextAlignment.init(rawValue:)))
         ]
     }
 
@@ -315,20 +433,20 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
         let inline = MarkdownInlineStyle(attributes)
         if block is MarkdownRuleBlock { return .systemFont(ofSize: 4) }
-        if inline.contains(.code) || block is MarkdownCodeBlock { return codeFont }
-        let level = manuscript.level(attributes[.markdownHeading] as? Int ?? 0)
+        if inline.contains(.code) || block is MarkdownCodeBlock { return .monospacedSystemFont(ofSize: fontSize(for: attributes), weight: .regular) }
+        let styled = inline.effective(inherited: traits(of: Self.styleKey(for: attributes)))
         var traits: NSFontTraitMask = []
         // Header cells are bold by position.
-        if level.bold || inline.contains(.strong) || (block as? NSTextTableBlock)?.startingRow == 0 { traits.insert(.boldFontMask) }
-        if level.italic || inline.contains(.emphasis) { traits.insert(.italicFontMask) }
-        return font(size: level.size, traits: traits)
+        if styled.contains(.strong) || (block as? NSTextTableBlock)?.startingRow == 0 { traits.insert(.boldFontMask) }
+        if styled.contains(.emphasis) { traits.insert(.italicFontMask) }
+        return font(size: fontSize(for: attributes), traits: traits, family: fontFamily(for: attributes))
     }
 
     /// Derives a run's font and decorations from its meaning.
     func apply(to attributes: inout [NSAttributedString.Key: Any]) {
         let inline = MarkdownInlineStyle(attributes)
         attributes[.font] = font(for: attributes)
-        let strike = inline.contains(.strikethrough)
+        let strike = inline.effective(inherited: traits(of: Self.styleKey(for: attributes))).contains(.strikethrough)
         attributes[.strikethroughStyle] = strike ? NSUnderlineStyle.single.rawValue : nil
         attributes[.strikethroughColor] = strike ? theme.strikethroughColor : nil
         // Code paints its own background, so it wins over a highlight.
@@ -337,19 +455,37 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         let heading = attributes[.markdownHeading] as? Int
         attributes[.underlineStyle] = heading.map { manuscript.level($0).underline } == true ? NSUnderlineStyle.single.rawValue : nil
         if let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle {
-            attributes[.paragraphStyle] = spaced(paragraph, heading: heading, isReference: attributes[.manuscriptReference] != nil)
+            // The paragraph's own alignment, else its style's.
+            let chosen = medium == .editor || manuscript.keepsEditorParagraphStyles ? attributes[.manuscriptAlignment] as? Int : nil
+            let alignment = chosen ?? paragraphStyle(for: attributes).alignment
+            attributes[.paragraphStyle] = spaced(paragraph, heading: heading, isReference: attributes[.manuscriptReference] != nil,
+                alignmentOverride: alignment.flatMap(NSTextAlignment.init(rawValue:)),
+                isFigure: attributes[.attachment] != nil, fontSize: fontSize(for: attributes))
         }
     }
 
-    /// The color a run's role is drawn in: wiki links and missing figures in the
-    /// link color, quotes muted, the rest body text. Files store no display
-    /// colors, so reopening and theme changes both go through here.
+    /// The color a run is drawn in: wiki links and missing figures in the link
+    /// color, then the author's chosen color, then its paragraph style's, then
+    /// quotes muted and the rest in the Body style's color. Files store no
+    /// display colors, so reopening, page and style changes all go through here.
     func color(for attributes: [NSAttributedString.Key: Any]) -> NSColor {
         let span = attributes[.markdownSpan] as? String ?? ""
         if span.hasPrefix("wiki:") || span.hasPrefix("image:") { return theme.link }
-        let blocks = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks ?? []
-        return blocks.contains { $0 is MarkdownQuoteBlock } ? theme.mutedText : theme.bodyText
+        // Overrides the role's color the way a highlight overrides its background.
+        if let chosen = (attributes[.manuscriptColor] as? String).flatMap({ NSColor.sRGB(colorCode: $0) }) { return chosen }
+        return color(of: Self.styleKey(for: attributes))
     }
+
+    /// The color a paragraph style draws its text in: its own, else Body's.
+    /// Quotes without their own mute toward Body's, so they stay legible on the page.
+    func color(of key: ParagraphStyleKey) -> NSColor {
+        let own = medium == .editor ? styles[key].color : nil
+        if let styled = own.flatMap({ NSColor.sRGB(colorCode: $0) }) { return styled }
+        guard key == .quote else { return bodyColor }
+        return medium == .editor && styles[.body].color != nil
+            ? bodyColor.blended(withFraction: 0.35, of: theme.page) ?? bodyColor : theme.mutedText
+    }
+
 
     func recolor(_ text: NSMutableAttributedString, in range: NSRange) {
         text.enumerateAttributes(in: range) { attributes, subrange, _ in
@@ -414,20 +550,26 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     }
 
     /// A table spanning the text width, its columns sharing it evenly.
+    /// A table spanning the text width, its columns sharing it evenly.
     func table(alignments: [PresentationIntent.TableColumn.Alignment]) -> MarkdownTable {
         let table = MarkdownTable()
-        table.numberOfColumns = alignments.count
+        table.numberOfColumns = max(1, alignments.count)
         table.alignments = alignments
-        table.layoutAlgorithm = .fixed
+        // .automatic works reliably with .percentageValueType (unlike .fixed, which hallucinates widths)
+        table.layoutAlgorithm = .automatic
         table.setValue(100, type: .percentageValueType, for: .width)
-        table.collapsesBorders = true
+        table.collapsesBorders = false
         table.hidesEmptyCells = false
         return table
     }
 
     func cellBlock(_ table: MarkdownTable, row: Int, column: Int) -> NSTextTableBlock {
         let block = NSTextTableBlock(table: table, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
-        block.setValue(100 / CGFloat(max(1, table.numberOfColumns)), type: .percentageValueType, for: .width)
+        let cols = max(1, table.numberOfColumns)
+        // Floor to 2 decimal places so column percentages NEVER exceed 100.0% (e.g. 33.33% x 3 = 99.99%)
+        let pct = floor((100.0 / CGFloat(cols)) * 100.0) / 100.0
+        block.setValue(pct, type: .percentageValueType, for: .width)
+        block.setValue(24, type: .absoluteValueType, for: .minimumHeight)
         block.setWidth(1, type: .absoluteValueType, for: .border)
         block.setBorderColor(theme.mutedText.withAlphaComponent(0.35))
         block.setWidth(6, type: .absoluteValueType, for: .padding)
@@ -435,3 +577,63 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         return block
     }
 }
+
+extension NSMutableAttributedString {
+    /// Re-applies clean MarkdownStyleSheet table & cell block geometry to any NSTextTable loaded from RTF.
+    func normalizeTablesOnLoad(using style: MarkdownStyleSheet) {
+        let nsStr = self.string as NSString
+        var index = 0
+
+        while index < nsStr.length {
+            let paraRange = nsStr.paragraphRange(for: NSRange(location: index, length: 0))
+            guard let para = attribute(.paragraphStyle, at: paraRange.location, effectiveRange: nil) as? NSParagraphStyle,
+                  let firstBlock = para.textBlocks.last as? NSTextTableBlock else {
+                index = NSMaxRange(paraRange)
+                continue
+            }
+
+            let oldTable = firstBlock.table
+            let cols = max(1, oldTable.numberOfColumns)
+
+            // 1. Collect column alignments from the loaded cells
+            var alignments = Array(repeating: PresentationIntent.TableColumn.Alignment.left, count: cols)
+            var scan = paraRange.location
+            while scan < nsStr.length {
+                let cellRange = nsStr.paragraphRange(for: NSRange(location: scan, length: 0))
+                guard let cellPara = attribute(.paragraphStyle, at: cellRange.location, effectiveRange: nil) as? NSParagraphStyle,
+                      let block = cellPara.textBlocks.last as? NSTextTableBlock,
+                      block.table === oldTable else { break }
+
+                if block.startingColumn < cols {
+                    switch cellPara.alignment {
+                    case .center: alignments[block.startingColumn] = .center
+                    case .right: alignments[block.startingColumn] = .right
+                    default: break
+                    }
+                }
+                scan = NSMaxRange(cellRange)
+            }
+
+            // 2. Create a fresh, clean MarkdownTable using your stylesheet's exact rules
+            let cleanTable = style.table(alignments: alignments)
+
+            // 3. Swap the RTF-mangled NSTextTableBlocks for clean MarkdownStyleSheet cellBlocks
+            var applyLoc = paraRange.location
+            while applyLoc < nsStr.length {
+                let cellRange = nsStr.paragraphRange(for: NSRange(location: applyLoc, length: 0))
+                guard let cellPara = attribute(.paragraphStyle, at: cellRange.location, effectiveRange: nil) as? NSParagraphStyle,
+                      let oldBlock = cellPara.textBlocks.last as? NSTextTableBlock,
+                      oldBlock.table === oldTable else { break }
+
+                let mutablePara = cellPara.mutableCopy() as! NSMutableParagraphStyle
+                mutablePara.textBlocks = [style.cellBlock(cleanTable, row: oldBlock.startingRow, column: oldBlock.startingColumn)]
+                addAttribute(.paragraphStyle, value: mutablePara, range: cellRange)
+
+                applyLoc = NSMaxRange(cellRange)
+            }
+
+            index = applyLoc
+        }
+    }
+}
+

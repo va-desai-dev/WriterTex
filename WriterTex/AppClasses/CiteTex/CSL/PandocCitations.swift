@@ -24,8 +24,7 @@ nonisolated enum PandocCitations {
     private static let bracketed = try! NSRegularExpression(pattern: #"(?<!\\)\[([^\[\]\n]*@[^\[\]\n]*)\](?![\[(])"#)
     private static let narrative = try! NSRegularExpression(
         pattern: #"(?<![\p{L}\p{N}_\\@\]/:.=])@(\{[^{}\n]+\}|"# + key + #")(?:[ ]?\[([^\[\]\n@]*)\](?![\[(]))?"#)
-    private static let cite = try! NSRegularExpression(pattern: #"^(.*?)(-?)@(\{[^{}]+\}|"# + key + #")(.*)$"#,
-                                                       options: .dotMatchesLineSeparators)
+    private static let cite = try! NSRegularExpression(pattern: #"^(.*?)(-?)@(\{[^{}]+\}|"# + key + #")(.*)$"#, options: .dotMatchesLineSeparators)
 
     /// Every citation in `text`, in order. `isKey` decides whether a bare
     /// `@word` is a narrative citation, so handles and decorators stay text.

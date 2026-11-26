@@ -28,7 +28,7 @@ import SwiftUI
         let window = NSWindow(contentRect: NSRect(x: 70, y: 70, width: 850, height: 550),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: FileViewer(model: model, session: session))
+        window.contentView = NSHostingView(rootView: WorkspacePane(model: model, session: session))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))

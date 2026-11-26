@@ -28,44 +28,99 @@ struct EditorSaveButton: View {
     }
 }
 
-/// Swaps the editor's text and background colors.
-struct DocumentBackgroundColorButton: View {
-    @Binding var isInverted: Bool
 
-    var body: some View {
-        Button(
-            isInverted ? "Restore Document Colors" : "Invert Document Colors",
-            systemImage: isInverted ? "sun.min.fill" : "moon"
-        ) {
-            isInverted.toggle()
-        }
-        .buttonStyle(.glassButton)
-        .background(isInverted ? Color.accentColor : Color.clear, in: .circle)
-        .help(isInverted ? "Restore Document Colors" : "Invert Document Colors")
-    }
-}
 
-/// RTF Editor Tools
-struct RTFTools: View {
+/// The family the selection is set in, saved with the manuscript. Export keeps
+/// it only when the export sheet says to; the manuals set their own type.
+struct WordFontMenu: View {
     let session: EditorSession
+    private static let families = NSFontManager.shared.availableFontFamilies
 
     var body: some View {
         Menu {
-            // Headings can't apply inside lists or tables; inline code still can.
-            Button { session.setBodyStyle() } label: { Text("Body") }
-                .disabled(!session.canSetHeadingLevel && !(session.selectionContainsList && session.canSetListKind))
-            Group {
-                Button { session.setHeadingLevel(1) } label: { Text("Heading 1") }
-                Button { session.setHeadingLevel(2) } label: { Text("Heading 2") }
-                Button { session.setHeadingLevel(3) } label: { Text("Heading 3") }
-                Button { session.setHeadingLevel(4) } label: { Text("Heading 4") }
-                Button { session.setHeadingLevel(5) } label: { Text("Heading 5") }
-                Button { session.setHeadingLevel(6) } label: { Text("Heading 6") }
-            }
-            .disabled(!session.canSetHeadingLevel)
+            Toggle(
+                "System Font",
+                isOn: Binding(
+                    get: { !session.selectionMixesFonts && session.selectedFontFamily == nil },
+                    set: { if $0 { session.setFontFamily(nil) } }
+                )
+            )
+
             Divider()
-            Toggle("Block Quote", isOn: Binding(get: { session.isBlockQuote }, set: { session.setBlockQuote($0) }))
-                .disabled(!session.canSetBlockQuote)
+
+            ForEach(Self.families, id: \.self) { family in
+                Toggle(
+                    family,
+                    isOn: Binding(
+                        get: { !session.selectionMixesFonts && session.selectedFontFamily == family },
+                        set: { if $0 { session.setFontFamily(family) } }
+                    )
+                )
+            }
+        } label: {
+            Text(
+                session.selectionMixesFonts
+                    ? String(localized: "Multiple Fonts", comment: "The selection is set in more than one font.")
+                    : session.selectedFontFamily ?? String(localized: "System Font", comment: "The system font.")
+            )
+            .lineLimit(1)
+        }
+        .labelStyle(.titleOnly)
+        .disabled(!session.hasManuscriptEditor)
+    }
+}
+
+
+struct RTFToolbar: CustomizableToolbarContent {
+    let session: EditorSession
+    private let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen, medium: .editor)
+
+    private func blockQuoteBarImage() -> NSImage {
+        let size = NSSize(width: 6, height: 14)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let barRect = NSRect(x: 1, y: 1, width: 2.5, height: 12)
+            let path = NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25)
+            NSColor.secondaryLabelColor.setFill()
+            path.fill()
+            return true
+        }
+        image.isTemplate = true // Adapts automatically to Light Mode, Dark Mode, and menu hover highlight
+        return image
+    }
+
+    private var paraStyles: some View {
+        Menu {
+            ForEach(1...6, id: \.self) { level in
+                Toggle(isOn: Binding(
+                    get: { !session.isBlockQuote && session.selectedListKind == nil && session.selectedHeadingLevel == level },
+                    set: { isOn in
+                        session.setHeadingLevel(isOn ? level : 0)
+                    }
+                )) {
+                    Text("Heading \(level)")
+                }
+                .font(Font(style.font(for: [.markdownHeading: level])))
+                .disabled(!session.canSetHeadingLevel)
+            }
+            Toggle("Body", isOn: Binding(
+                get: { !session.isBlockQuote && !session.selectionContainsList && session.selectedHeadingLevel == 0 },
+                set: { _ in
+                    session.setBodyStyle()
+                }
+            ))
+            .font(.system(.body))
+            .disabled(!session.canSetHeadingLevel && !(session.selectionContainsList && session.canSetListKind))
+            Divider()
+            Toggle(isOn: Binding(get: { session.isBlockQuote }, set: { session.setBlockQuote($0) })) {
+                Label {
+                    Text("Block Quote")
+                } icon: {
+                    Image(nsImage: blockQuoteBarImage())
+                        .foregroundStyle(Color.secondary)
+                }
+                .labelStyle(.titleAndIcon)
+            }
+            .disabled(!session.canSetBlockQuote)
             Divider()
             // Unchecking the current list style turns it back into body text.
             ForEach(MarkdownListKind.allCases, id: \.self) { kind in
@@ -74,119 +129,167 @@ struct RTFTools: View {
                 }, set: { _ in
                     session.setListKind(kind)
                 })) {
-                    Text(kind.title)
+                    switch kind {
+                        case .bulleted: Text("• \(kind.title)")
+                        case .dashed: Text("– \(kind.title)")
+                        case .numbered: Text("1. \(kind.title)")
+                    }
                 }
             }
             .disabled(!session.canSetListKind)
-            Divider()
-            Button("Insert Table") { session.insertTable() }
-                .disabled(!session.canInsertTable)
-            Menu("Table") {
-                ForEach(MarkdownTableEdit.allCases, id: \.self) { edit in
-                    if edit == .deleteRow {
-                        Divider()
-                        ForEach([("Align Column Left", MarkdownRichText.TableAlignment.left),
-                                 ("Center Column", .center), ("Align Column Right", .right)], id: \.0) { title, alignment in
-                            Toggle(isOn: Binding(get: { session.selectedColumnAlignment == alignment },
-                                                 set: { _ in session.alignColumn(alignment) })) { Text(title) }
-                        }
-                        Divider()
+        } label: {
+            Text(session.isBlockQuote ? "Block Quote" : session.selectedListKind?.title
+                 ?? session.selectedHeadingLevel.map { $0 == 0 ? "Body" : "Heading \($0)" } ?? "Mixed")
+        }
+        .help("Paragraph Style")
+    }
+
+    private func alignmentBinding(for alignment: NSTextAlignment) -> Binding<Bool> {
+        Binding(
+            get: { session.paragraphAlignment == alignment },
+            set: { isOn in
+                if isOn { session.alignParagraph(alignment) }
+            }
+        )
+    }
+
+    private var alignmentImage: String {
+        switch session.paragraphAlignment {
+            case .left: "text.alignleft"
+            case .right: "text.alignright"
+            case .center: "text.aligncenter"
+            case .justified: "text.justify"
+            default: "text.alignleft"
+        }
+    }
+    private func inlineBinding(for inline: MarkdownInlineStyle) -> Binding<Bool> {
+        Binding(
+            get: { session.selectedInlineStyle.contains(inline) },
+            set: { session.setInlineStyle(inline, enabled: $0) }
+        )
+    }
+
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: "fontFamily", placement: .principal) {
+            WordFontMenu(session: session)
+                .help("Font")
+        }
+        if !session.selectionInTable {
+            ToolbarItem(id: "paragraph-styles", placement: .principal) {
+                paraStyles
+            }
+        }
+        ToolbarItem(id: "inline-text-styles") {
+            ControlGroup {
+                Toggle(isOn: inlineBinding(for: .strong)) {
+                    Label("Bold", systemImage: "bold")
+                }
+                .help("Bold (⌘B)")
+                Toggle(isOn: inlineBinding(for: .emphasis)) {
+                    Label("Italics", systemImage: "italic")
+                }
+                .help("Italic (⌘I)")
+                Toggle(isOn: inlineBinding(for: .strikethrough)) {
+                    Label("Strikethrough", systemImage: "strikethrough")
+                }
+                .help("Strikethrough")
+                Toggle(isOn: inlineBinding(for: .highlight)) {
+                    Label("Highlight", systemImage: "highlighter")
+                }
+                .help("Highlight")
+                Toggle(isOn: inlineBinding(for: .code)) {
+                    Label("Inline Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                .help("Inline Code")
+            }
+            .controlGroupStyle(.navigation)
+        }
+        if !session.selectionInTable {
+            ToolbarItem(id: "paragraph-alignment") {
+                Menu {
+                    Toggle(isOn: alignmentBinding(for: .left)) {
+                        Label("Align Left", systemImage: "text.alignleft")
                     }
-                    Button(edit.title) { session.editTable(edit) }
+                    .labelStyle(.titleAndIcon)
+                    Toggle(isOn: alignmentBinding(for: .center)) {
+                        Label("Align Center", systemImage: "text.aligncenter")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    Toggle(isOn: alignmentBinding(for: .right)) {
+                        Label("Align Right", systemImage: "text.alignright")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    Toggle(isOn: alignmentBinding(for: .justified)) {
+                        Label("Justify Text", systemImage: "text.justify")
+                    }
+                    .labelStyle(.titleAndIcon)
+                } label: {
+                    Label("Alignment", systemImage: alignmentImage)
                 }
             }
-            .disabled(!session.selectionInTable)
-            Divider()
-            Toggle(isOn: Binding(get: {
-                session.selectedInlineStyle.contains(.code)
-            }, set: {
-                session.setInlineStyle(.code, enabled: $0)
-            })) {
-                Text("Inline Code")
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(session.isBlockQuote ? "Block Quote" : session.selectedListKind?.title
-                     ?? (session.selectedHeadingLevel == 0 || session.selectedHeadingLevel == nil ? "Body" : "Heading \(session.selectedHeadingLevel!)"))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8))
-                    .foregroundStyle(Color.secondary)
-            }
-            .padding(.horizontal, 6)
         }
-        .menuStyle(.button)
-        .buttonStyle(.glassTitleButton)
-        .help("Paragraph Style")
-        DynamicLiquidGlassStrip {
-            Toggle(isOn: Binding(get: {
-                session.selectedInlineStyle.contains(.strong)
-            }, set: {
-                session.setInlineStyle(.strong, enabled: $0)
-            })) {
-                Label("Bold", systemImage: "bold")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedInlineStyle.contains(.strong) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedInlineStyle.contains(.strong) ? Color.accentColor
-                        : Color.foreground)
+        if !session.selectionInTable {
+            ToolbarItem(id: "table") {
+                Button { session.insertTable() } label: { Label("Insert Table", image: "table.fill.plus") }
+                    .disabled(!session.canInsertTable)
+                    .help("Insert Table")
             }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Bold (⌘B)")
-            Toggle(isOn: Binding(get: {
-                session.selectedInlineStyle.contains(.emphasis)
-            }, set: {
-                session.setInlineStyle(.emphasis, enabled: $0)
-            })) {
-                Label("Italics", systemImage: "italic")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedInlineStyle.contains(.emphasis) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedInlineStyle.contains(.emphasis) ? Color.accentColor
-                        : Color.foreground)
+            ToolbarItem(id: "insert-figure") {
+                Button {
+                    session.promptInsertFigure()
+                } label: {
+                    Label("Insert Figure", systemImage: "photo.badge.plus")
+                }
+                .disabled(!session.canInsertTable)
+                .help("Insert Figure")
             }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Italic (⌘I)")
-            Toggle(isOn: Binding(get: {
-                session.selectedInlineStyle.contains(.strikethrough)
-            }, set: {
-                session.setInlineStyle(.strikethrough, enabled: $0)
-            })) {
-                Label("Strikethrough", systemImage: "strikethrough")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedInlineStyle.contains(.strikethrough) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedInlineStyle.contains(.strikethrough) ? Color.accentColor
-                        : Color.foreground)
+        } else {
+            ToolbarItem(id: "table-edit-commands") {
+                Menu {
+                    Section("Add and Remove Rows") {
+                        Button("Remove Selected Row") { session.editTable(.deleteRow) }
+                        Divider()
+                        Button("Add Row Above") { session.editTable(.rowAbove) }
+                        Button("Add Row Below") { session.editTable(.rowBelow) }
+                    }
+                    Section("Add and Remove Columns") {
+                        Button("Remove Selected Column") { session.editTable(.deleteColumn) }
+                        Divider()
+                        Button("Add Column to Left") { session.editTable(.columnLeft) }
+                        Button("Add Column to Right") { session.editTable(.columnRight) }
+                    }
+                    Divider()
+                    Button("Delete Table") { session.editTable(.deleteTable) }
+                } label: {
+                    Label("Edit Table", systemImage: "tablecells.fill.badge.ellipsis")
+                }
             }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Strikethrough")
-            Toggle(isOn: Binding(get: {
-                session.selectedInlineStyle.contains(.highlight)
-            }, set: {
-                session.setInlineStyle(.highlight, enabled: $0)
-            })) {
-                Label("Highlight", systemImage: "highlighter")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedInlineStyle.contains(.highlight) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedInlineStyle.contains(.highlight) ? Color.accentColor
-                        : Color.foreground)
+            if session.selectedColumnAlignment != nil {
+                ToolbarItem(id: "table-align-left") {
+                    alignmentToggle(.left, title: "Align Column Left", systemImage: "text.alignleft")
+                }
+                ToolbarItem(id: "table-align-center") {
+                    alignmentToggle(.center, title: "Align Column Center", systemImage: "text.aligncenter")
+                }
+                ToolbarItem(id: "table-align-right") {
+                    alignmentToggle(.right, title: "Align Column Right", systemImage: "text.alignright")
+                }
             }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Highlight")
         }
+    }
+
+
+    /// One of the column alignment toggles; on when the caret's column already uses `alignment`.
+    private func alignmentToggle(_ alignment: MarkdownRichText.TableAlignment,
+                                 title: LocalizedStringKey, systemImage: String) -> some View {
+        Toggle(isOn: Binding(get: {
+            session.selectedColumnAlignment == alignment
+        }, set: { _ in
+            session.alignColumn(alignment)
+        })) {
+            Label(title, systemImage: systemImage)
+        }
+        .help(title)
     }
 }
 
@@ -205,9 +308,8 @@ struct EditorDocumentTitle: View {
 }
 
 /// Copies the table grid, with its edits and column headers, as CSV.
-struct TableDataMenu<S: ButtonStyle>: View {
+struct TableDataMenu: View {
     let session: EditorSession
-    let style: S
 
     @State private var error: String?
 
@@ -220,7 +322,6 @@ struct TableDataMenu<S: ButtonStyle>: View {
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.button)
-        .buttonStyle(style)
         .menuIndicator(.hidden)
         .help("Copy the current edited table, including column headers")
         .alert("Couldn’t Prepare CSV", isPresented: Binding(
@@ -266,6 +367,21 @@ struct GlassTitleButtonStyle: ButtonStyle {
             .pickerStyle(.menu)
             .modifier(GlassTitleLabelStyle())
             .foregroundStyle(enabled ? Color.foreground : Color.secondary)
+            .opacity(configuration.isPressed ? 0.95 : 1.0)
+            .labelStyle(.titleOnly)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+    }
+}
+
+struct GlassAlternativeTitleButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .pickerStyle(.menu)
+            .modifier(GlassTitleLabelStyle())
             .opacity(configuration.isPressed ? 0.95 : 1.0)
             .labelStyle(.titleOnly)
             .menuStyle(.button)
@@ -321,6 +437,9 @@ extension ButtonStyle where Self == GlassTitleButtonStyle {
     static var glassTitleButton: GlassTitleButtonStyle { GlassTitleButtonStyle() }
 }
 
+extension ButtonStyle where Self == GlassAlternativeTitleButtonStyle {
+    static var glassAltTitleButton: GlassAlternativeTitleButtonStyle { GlassAlternativeTitleButtonStyle() }
+}
 
 
 struct GlassControlGroupButtonStyle: ButtonStyle {
@@ -335,7 +454,7 @@ struct GlassControlGroupButtonStyle: ButtonStyle {
             .menuIndicator(.hidden)
             .font(.system(size: 14, weight: .semibold))
             .frame(width: 26, height: 26)
-            .opacity(configuration.isPressed ? 0.7 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
             .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
     }
 }

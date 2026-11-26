@@ -18,10 +18,11 @@ final class AppTheme {
 
     // Each default resolves per appearance, so Light mode gets a light card
     // rather than the dark one with system controls drawn over it.
-    static let defaultCard = adaptive(dark: "#0B0A0A", light: "#FCFCFC")
+    static let defaultCard = adaptive(dark: "#12110E", light: "#FEFDFB")
     static let defaultAccent = adaptive(dark: "#B8975E", light: "#8C6B2F")
-    static let defaultForeground = adaptive(dark: "#F0EAD6", light: "#242424")
+    static let defaultForeground = adaptive(dark: "#F3E2C7", light: "#40382A")
     static let defaultSecondary = adaptive(dark: "#7E7A70", light: "#6E6A60")
+    static let linkColor = adaptive(dark: "#FFB14B", light: "#B8975E")
     // AppKit colors, so the defaults keep following light and dark mode.
     static let defaultDiffAdded = NSColor.systemGreen
     static let defaultDiffRemoved = NSColor.systemRed
@@ -31,6 +32,7 @@ final class AppTheme {
     private var cardCode: String?
     private var accentCode: String?
     private var foregroundCode: String?
+    private var linkCode: String?
     private var secondaryCode: String?
     private var diffAddedCode: String?
     private var diffRemovedCode: String?
@@ -43,6 +45,7 @@ final class AppTheme {
     }
     var card: Color { Self.color(cardCode) ?? Self.defaultCard }
     var accent: Color { Self.color(accentCode) ?? Self.defaultAccent }
+    var linkColor: Color { Self.color(linkCode) ?? Self.linkColor }
     var foreground: Color { Self.color(foregroundCode) ?? Self.defaultForeground }
     var secondary: Color { Self.color(secondaryCode) ?? Self.defaultSecondary }
 
@@ -118,6 +121,12 @@ final class AppTheme {
     /// single window-wide gradient shows through instead of one per pane.
     var paneBackground: Color {
         gradientBackground ? .clear : .card
+    }
+
+    /// Fill for the sidebar and inspector: the card nudged toward the
+    /// foreground, so the side columns read apart from the editor's page.
+    var sidePaneBackground: Color {
+        gradientBackground ? .clear : card.mix(with: foreground, by: 0.04)
     }
 
     private static func color(_ code: String?) -> Color? {

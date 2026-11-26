@@ -1,20 +1,39 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The UI bridge belongs to one editor, so toolbar actions never reach
 /// another window through the application-wide responder chain.
 @Observable final class EditorSession {
-    @ObservationIgnored weak var csvGrid: CSVGridBodyView?
+    @ObservationIgnored var csvDataset: CSVDataset?
+    @ObservationIgnored var commitCSVEdit: (() -> Void)?
+    @ObservationIgnored var csvSelectedPosition: (row: Int?, column: Int)?
     /// The open manuscript's finder; nil while a table or preview is showing.
     var finder: TextFinder?
     var findTextView: NSTextView? { finder?.textView }
     var hasPendingCSVEdit = false
     /// The grid's selected cell, pushed in by the grid: an AppKit view's
-    /// state can't be observed, so reading `csvGrid` would never re-render.
+    /// state can't be observed, so reading the native table would never re-render.
     var selectedCell = ""
     var selectedInlineStyle: MarkdownInlineStyle = []
+    /// The selection's chosen font family; nil is the style's own.
+    var selectedFontSize: CGFloat? = 14
+    var selectedFontFamily: String?
+    var selectionMixesFonts = false
+    /// The selection's chosen text color as a `#RRGGBBAA` code; nil is its role's own.
+    var selectedTextColor: String?
+    var selectionMixesColors = false
+    /// The selection's paragraph style; nil when it spans several.
+    var selectedStyle: ParagraphStyleKey? = .body
+    /// Whether the selection overrides its style, shown as a `*` by its name.
+    var selectionModifiesStyle = false
+    var canUpdateStyleFromSelection = true
+    /// The font family the selection's style sets; nil is the system font.
+    var selectedStyleFontFamily: String?
     var selectedHeadingLevel: Int? = 0
     var canSetHeadingLevel = false
+    var paragraphAlignment: NSTextAlignment? = .left
+
     var isBlockQuote = false
     var canSetBlockQuote = false
     var selectedListKind: MarkdownListKind?
@@ -39,14 +58,13 @@ import SwiftUI
         index = (document.text, entries)
         return entries
     }
-
-    var selectedTableCell: String {
-        if let table = csvGrid {
-            let cor = table.selectedCell
-            return cor
-        }
-        return ""
+    /// Set by the editor hosting this session; moves its caret and scroll position.
+    @ObservationIgnored @MainActor var onJumpToLocation: ((Int) -> Void)?
+    @MainActor func jump(to location: Int) {
+        onJumpToLocation?(location)
     }
+
+    var selectedTableCell: String { selectedCell }
 
     /// The entries a marker such as `[@smith2020, p. 3; @doe99]` cites, in its
     /// order. Keys the bibliography doesn't hold are left out.
@@ -62,6 +80,18 @@ import SwiftUI
     /// for each key resets the pointer over the text.
     func updateFormattingState(from view: MarkdownRichTextView) {
         update(\.selectedInlineStyle, view.selectedInlineStyle)
+        let font = view.fontSelection
+        update(\.selectedFontFamily, font.family)
+        update(\.selectedFontSize, view.selectedFontSize)
+        update(\.selectionMixesFonts, font.mixed)
+        let color = view.colorSelection
+        update(\.selectedTextColor, color.code)
+        update(\.selectionMixesColors, color.mixed)
+        let style = view.styleSelection
+        update(\.selectedStyle, style.key)
+        update(\.selectionModifiesStyle, style.isModified)
+        update(\.canUpdateStyleFromSelection, view.canUpdateStyleFromSelection)
+        update(\.selectedStyleFontFamily, style.key.flatMap { view.document.style.styles[$0].fontFamily })
         let heading = view.headingSelection
         update(\.selectedHeadingLevel, heading.level)
         update(\.canSetHeadingLevel, heading.canApply)
@@ -75,6 +105,7 @@ import SwiftUI
         update(\.canInsertTable, view.canInsertTable)
         update(\.selectionInTable, view.selectionInTable)
         update(\.selectedColumnAlignment, view.selectedColumnAlignment)
+        update(\.paragraphAlignment, view.currentParagraphAlignment)
     }
 
     private func update<Value: Equatable>(_ property: ReferenceWritableKeyPath<EditorSession, Value>, _ value: Value) {
@@ -85,6 +116,12 @@ import SwiftUI
         guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
         window.makeFirstResponder(view)
         view.alignColumn(alignment)
+        updateFormattingState(from: view)
+    }
+    func alignParagraph(_ alignment: NSTextAlignment) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.setParagraphAlignment(alignment)
         updateFormattingState(from: view)
     }
 
@@ -130,6 +167,44 @@ import SwiftUI
         updateFormattingState(from: view)
     }
 
+    func setFontSize(_ size: CGFloat?) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        view.setFontSize(size)
+        window.makeFirstResponder(view)
+        updateFormattingState(from: view)
+    }
+
+    func setFontFamily(_ family: String?) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.setFontFamily(family)
+        updateFormattingState(from: view)
+    }
+
+    /// Colors the selection, or what's typed next. Leaves focus in the color
+    /// panel, which sends a change for every step of a drag.
+    func setTextColor(_ code: String?) {
+        guard let view = finder?.textView as? MarkdownRichTextView else { return }
+        view.setTextColor(code)
+        updateFormattingState(from: view)
+    }
+
+    /// Redefines the selection's style from its formatting, for the whole document.
+    func updateStyleFromSelection() {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.updateStyleFromSelection()
+        updateFormattingState(from: view)
+    }
+
+    /// Clears the selection's overrides, returning it to its style.
+    func revertToStyle() {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.revertToStyle()
+        updateFormattingState(from: view)
+    }
+
     /// Whether a manuscript editor is showing, for commands that need one.
     var hasManuscriptEditor: Bool {
         (finder?.textView as? MarkdownRichTextView)?.onInsertCitation != nil
@@ -158,11 +233,36 @@ import SwiftUI
     private(set) var findFocusRequest = 0
 
     func csvAnalysisSnapshot(scope: CSVAnalysisSnapshot.Scope = .allRows) throws -> CSVAnalysisSnapshot {
-        guard let csvGrid else { throw CSVAnalysisError.noTable }
-        return try csvGrid.analysisSnapshot(scope: scope)
+        commitCSVEdit?()
+        guard let csvDataset else { throw CSVAnalysisError.noTable }
+        return csvDataset.analysisSnapshot(scope: scope)
     }
 
-    func csvSelection() -> (row: Int?, column: Int)? { csvGrid?.committedSelection() }
+    func csvSelection() -> (row: Int?, column: Int)? {
+        commitCSVEdit?()
+        return csvSelectedPosition
+    }
+
+    @MainActor
+    func promptInsertFigure() {
+        guard canInsertTable, let view = finder?.textView as? MarkdownRichTextView,
+              let window = view.window else { return }
+
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, self.finder?.textView === view, let url = panel.url,
+                  let image = NSImage(contentsOf: url) else { return }
+
+            window.makeFirstResponder(view)
+            let alt = url.deletingPathExtension().lastPathComponent
+            view.insertFigure(image: image, alt: alt, url: url.path)
+            self.updateFormattingState(from: view)
+        }
+    }
 
     /// Reveals the find bar and puts focus in its search field.
     func find() {

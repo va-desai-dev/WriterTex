@@ -66,6 +66,12 @@ struct ManuscriptCitationSource {
         return isLink(value) ? range : nil
     }
 
+    /// Every key `text` cites in prose, as an export would resolve them.
+    static func citedKeys(in text: NSAttributedString) -> Set<String> {
+        let matches = PandocCitations.find(in: text.string).filter { isProse(text, $0.range) }
+        return Set(matches.flatMap { $0.citation.cites.map(\.id) })
+    }
+
     /// Rewrites `text` in place and returns the cited keys the library lacks.
     static func resolve(in text: NSMutableAttributedString, source: ManuscriptCitationSource, style: MarkdownStyleSheet) -> [String] {
         let keys = Set(source.items.map(\.id))

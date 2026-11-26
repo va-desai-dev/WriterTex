@@ -7,9 +7,12 @@ import Foundation
 /// it. Every row it declines to use is counted and reported — the kernel never
 /// drops data quietly.
 nonisolated enum AnalysisKernel {
+    /// Saved with every output. Raise it whenever the same step on the same data
+    /// would print different numbers, so outputs from earlier versions say so.
+    static let version = 1
 
     private static func leveneCaption() -> String {
-        return "Levene's test for equal variances. H₀ assumes homogeniety of variances."
+        return String(localized: "Levene's test for equal variances. H₀ assumes homogeneity of variances.")
     }
     static func run(
         _ step: AnalysisStep,
@@ -73,7 +76,7 @@ nonisolated enum AnalysisKernel {
         step.columns.compactMap { reference in
             guard let header = snapshot.header(at: reference.index) else { return nil }
             guard header != reference.name else { return nil }
-            return "Column \(reference.index + 1) now reads “\(header)”; this step was written for “\(reference.label)”."
+            return String(localized: "Column \(reference.index + 1) now reads “\(header)”; this step was written for “\(reference.label)”.")
         }
     }
 
@@ -83,7 +86,7 @@ nonisolated enum AnalysisKernel {
         _ missingCodes: Set<String>
     ) throws -> CSVAnalysisSnapshot.NumericColumn {
         guard snapshot.header(at: reference.index) != nil else {
-            throw CSVAnalysisError.datasetUnavailable("This table has no column \(reference.index + 1) (“\(reference.label)”).")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "This table has no column \(reference.index + 1) (“\(reference.label)”)."))
         }
         return try snapshot.numericColumn(at: reference.index, missingCodes: missingCodes)
     }
@@ -94,7 +97,7 @@ nonisolated enum AnalysisKernel {
         _ missingCodes: Set<String>
     ) throws -> CSVAnalysisSnapshot.TextColumn {
         guard snapshot.header(at: reference.index) != nil else {
-            throw CSVAnalysisError.datasetUnavailable("This table has no column \(reference.index + 1) (“\(reference.label)”).")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "This table has no column \(reference.index + 1) (“\(reference.label)”)."))
         }
         return try snapshot.textColumn(at: reference.index, missingCodes: missingCodes)
     }
@@ -115,7 +118,7 @@ nonisolated enum AnalysisKernel {
             for row in 0..<rowCount where usable.allSatisfy({ $0[row] }) { rows.insert(row) }
             if policy == .fail, rows.count != rowCount {
                 throw CSVAnalysisError.missingValues(
-                    "\(rowCount - rows.count) of \(rowCount) rows have a missing or unusable value, and this step is set to fail on missing.")
+                    String(localized: "\(rowCount - rows.count) of \(rowCount) rows have a missing or unusable value, and this step is set to fail on missing."))
             }
             return rows
         }
@@ -141,7 +144,7 @@ nonisolated enum AnalysisKernel {
         let shared = try Self.sharedRows(columns.map { column in column.values.map { $0 != nil } },
                                          policy: step.missing, rowCount: rowCount)
         if let shared, step.missing == .listwise, shared.count != rowCount {
-            notes.append("Listwise: \(rowCount - shared.count) of \(rowCount) rows dropped for being incomplete across all \(references.count) columns.")
+            notes.append(String(localized: "Listwise: \(rowCount - shared.count) of \(rowCount) rows dropped for being incomplete across all \(references.count) columns."))
         }
 
         var rows: [[AnalysisCell]] = []
@@ -149,9 +152,9 @@ nonisolated enum AnalysisKernel {
             let sample = Self.values(column.values, limitedTo: shared)
             let summary = Statistics.describe(sample)
             if step.missing == .pairwise, !column.missingRows.isEmpty || !column.invalidRows.isEmpty {
-                notes.append("\(reference.label): \(column.missingRows.count) missing, \(column.invalidRows.count) unusable of \(rowCount) rows.")
+                notes.append(String(localized: "\(reference.label): \(column.missingRows.count) missing, \(column.invalidRows.count) unusable of \(rowCount) rows."))
             } else if !column.invalidRows.isEmpty {
-                notes.append("\(reference.label): \(column.invalidRows.count) cells were not numbers.")
+                notes.append(String(localized: "\(reference.label): \(column.invalidRows.count) cells were not numbers."))
             }
             rows.append([
                 .text(reference.label),
@@ -168,8 +171,8 @@ nonisolated enum AnalysisKernel {
             ])
         }
         return [AnalysisResultTable(
-            caption: "Quartiles use linear interpolation; the deviation is the sample SD.",
-            columns: ["Variable", "N", "Missing", "Unusable", "Mean", "SD", "Min", "Q1", "Median", "Q3", "Max"],
+            caption: String(localized: "Quartiles use linear interpolation; the deviation is the sample SD."),
+            columns: [String(localized: "Variable", comment: "Column header: the variable a row describes."), "N", String(localized: "Missing", comment: "Column header: count of missing values."), String(localized: "Unusable", comment: "Column header: count of cells that could not be read as numbers."), String(localized: "Mean"), "SD", String(localized: "Min", comment: "Column header: minimum value."), "Q1", String(localized: "Median"), "Q3", String(localized: "Max", comment: "Column header: maximum value.")],
             rows: rows
         )]
     }
@@ -191,10 +194,10 @@ nonisolated enum AnalysisKernel {
         for level in present { counts[level, default: 0] += 1 }
         guard counts.count <= Self.levelLimit else {
             throw CSVAnalysisError.tooManyLevels(
-                "“\(reference.label)” has \(counts.count) distinct values. Frequencies are limited to \(Self.levelLimit) levels — this column looks continuous rather than categorical.")
+                String(localized: "“\(reference.label)” has \(counts.count) distinct values. Frequencies are limited to \(Self.levelLimit) levels — this column looks continuous rather than categorical."))
         }
         if !column.missingRows.isEmpty {
-            notes.append("\(column.missingRows.count) of \(column.values.count) rows are missing and are excluded from the percentages.")
+            notes.append(String(localized: "\(column.missingRows.count) of \(column.values.count) rows are missing and are excluded from the percentages."))
         }
 
         let ordered = counts.sorted {
@@ -209,8 +212,8 @@ nonisolated enum AnalysisKernel {
                     .number(Double(cumulative) / Double(total) * 100)]
         }
         return [AnalysisResultTable(
-            caption: "Percentages are of the \(present.count) non-missing rows.",
-            columns: [reference.label, "Count", "%", "Cumulative %"],
+            caption: String(localized: "Percentages are of the \(present.count) non-missing rows."),
+            columns: [reference.label, String(localized: "Count", comment: "Column header: number of rows with this value."), "%", String(localized: "Cumulative %", comment: "Column header: running total of the percentage column.")],
             rows: rows
         )]
     }
@@ -254,10 +257,10 @@ nonisolated enum AnalysisKernel {
         }
         guard rowLevels.count <= Self.crossTabLevelLimit, columnLevels.count <= Self.crossTabLevelLimit else {
             throw CSVAnalysisError.tooManyLevels(
-                "A cross-tabulation is limited to \(Self.crossTabLevelLimit) levels per axis; this pair has \(rowLevels.count) × \(columnLevels.count).")
+                String(localized: "A cross-tabulation is limited to \(Self.crossTabLevelLimit) levels per axis; this pair has \(rowLevels.count) × \(columnLevels.count)."))
         }
         if dropped > 0 {
-            notes.append("\(dropped) of \(rowCount) rows are missing one or both variables and are excluded.")
+            notes.append(String(localized: "\(dropped) of \(rowCount) rows are missing one or both variables and are excluded."))
         }
 
         let orderedRows = rowLevels.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -270,12 +273,11 @@ nonisolated enum AnalysisKernel {
         let columnTotals = orderedColumns.map { columnLevel in
             orderedRows.reduce(0) { $0 + (counts[$1]?[columnLevel] ?? 0) }
         }
-        table.append([.text("Total")] + columnTotals.map(AnalysisCell.count) + [.count(columnTotals.reduce(0, +))])
+        table.append([.text(String(localized: "Total", comment: "Table row or column label: the sum across all categories."))] + columnTotals.map(AnalysisCell.count) + [.count(columnTotals.reduce(0, +))])
 
         return [AnalysisResultTable(
-            caption: "Counts of \(rowReference.label) (rows) by \(columnReference.label) (columns). "
-                + "This describes the table; run a chi-square step to test it.",
-            columns: ["\(rowReference.label) ╲ \(columnReference.label)"] + orderedColumns + ["Total"],
+            caption: String(localized: "Counts of \(rowReference.label) (rows) by \(columnReference.label) (columns). This describes the table; run a chi-square step to test it."),
+            columns: ["\(rowReference.label) ╲ \(columnReference.label)"] + orderedColumns + [String(localized: "Total", comment: "Table row or column label: the sum across all categories.")],
             rows: table
         )]
     }
@@ -292,16 +294,16 @@ nonisolated enum AnalysisKernel {
         notes: inout [String]
     ) throws -> [AnalysisResultTable] {
         guard references.count >= 2 else {
-            throw CSVAnalysisError.notEnoughData("A correlation analysis requires at least two variables.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "A correlation analysis requires at least two variables."))
         }
         let columns = try references.map { try Self.numeric($0, snapshot, missingCodes) }
         let rowCount = snapshot.table.rows.count
         let shared = try Self.sharedRows(columns.map { column in column.values.map { $0 != nil } },
                                          policy: step.missing, rowCount: rowCount)
         if let shared, shared.count != rowCount {
-            notes.append("Listwise: \(rowCount - shared.count) of \(rowCount) rows dropped for being incomplete across all \(references.count) columns.")
+            notes.append(String(localized: "Listwise: \(rowCount - shared.count) of \(rowCount) rows dropped for being incomplete across all \(references.count) columns."))
         } else if shared == nil {
-            notes.append("Pairwise: each coefficient uses the rows complete for its own two variables, so N varies by pair.")
+            notes.append(String(localized: "Pairwise: each coefficient uses the rows complete for its own two variables, so N varies by pair."))
         }
 
         // Each unordered pair is one test. They are collected first so the
@@ -324,7 +326,7 @@ nonisolated enum AnalysisKernel {
             }
         }
         if !undefined.isEmpty {
-            notes.append("Undefined for \(undefined.joined(separator: ", ")) — fewer than two complete pairs, or a variable with no spread.")
+            notes.append(String(localized: "Undefined for \(undefined.joined(separator: ", ")) — fewer than two complete pairs, or a variable with no spread."))
         }
 
         let statistics = tests.map { test -> Statistics.CorrelationTest? in
@@ -335,7 +337,7 @@ nonisolated enum AnalysisKernel {
         let adjusted = step.adjustment.adjusted(raw)
         let adjusting = step.adjustment != .none && tests.count > 1
         if adjusting {
-            notes.append("\(tests.count) simultaneous tests; p adjusted by \(step.adjustment.rawValue).")
+            notes.append(String(localized: "\(tests.count) simultaneous tests; p adjusted by \(step.adjustment.displayName)."))
         }
 
         // The matrix is symmetric with a diagonal of ones, so only the lower
@@ -353,9 +355,9 @@ nonisolated enum AnalysisKernel {
             }
         }
 
-        var testColumns = ["Variable", "Variable", "N", "r", "df", "t", "p"]
-        if adjusting { testColumns.append("p (\(step.adjustment.rawValue))") }
-        testColumns += ["95% CI low", "95% CI high"]
+        var testColumns = [String(localized: "Variable"), String(localized: "Variable"), "N", "r", "df", "t", "p"]
+        if adjusting { testColumns.append("p (\(step.adjustment.displayName))") }
+        testColumns += ["95% CI LL", "95% CI UL"]
         let testRows = tests.enumerated().map { position, test -> [AnalysisCell] in
             let statistic = statistics[position]
             var row: [AnalysisCell] = [
@@ -375,15 +377,15 @@ nonisolated enum AnalysisKernel {
             return row
         }
 
-        var caption = "Two-sided tests of H₀: ρ = 0, with Fisher z intervals."
-        if method == .spearman {
-            caption += " Spearman's Rho uses the t approximation and the Bonett–Wright interval, both of which are asymptotic."
-        }
+        let caption = method == .spearman
+            ? String(localized: "Two-sided tests of H₀: ρ = 0, with Fisher z intervals. Spearman's Rho uses the t approximation and the Bonett–Wright interval, both of which are asymptotic.")
+            : String(localized: "Two-sided tests of H₀: ρ = 0, with Fisher z intervals.")
 
         return [
             AnalysisResultTable(
-                caption: "\(method.rawValue) coefficients"
-                    + (adjusting ? ", starred by \(step.adjustment.rawValue)-adjusted p." : "."),
+                caption: adjusting
+                    ? String(localized: "\(method.displayName) coefficients, starred by \(step.adjustment.displayName)-adjusted p.", comment: "%1$@ is the correlation method, %2$@ the p-value adjustment.")
+                    : String(localized: "\(method.displayName) coefficients.", comment: "%@ is the correlation method, such as Pearson."),
                 columns: [""] + references.dropLast().map(\.label),
                 rows: coefficients
             ),
@@ -423,14 +425,14 @@ nonisolated enum AnalysisKernel {
             counts[rowLevel, default: [:]][columnLevel, default: 0] += 1
         }
         guard rowLevels.count >= 2, columnLevels.count >= 2 else {
-            throw CSVAnalysisError.notEnoughData("A test of independence needs at least two levels in each variable.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "A test of independence needs at least two levels in each variable."))
         }
         guard rowLevels.count <= Self.crossTabLevelLimit, columnLevels.count <= Self.crossTabLevelLimit else {
             throw CSVAnalysisError.tooManyLevels(
-                "A test of independence is limited to \(Self.crossTabLevelLimit) levels per axis; this pair has \(rowLevels.count) × \(columnLevels.count).")
+                String(localized: "A test of independence is limited to \(Self.crossTabLevelLimit) levels per axis; this pair has \(rowLevels.count) × \(columnLevels.count)."))
         }
         if dropped > 0 {
-            notes.append("\(dropped) of \(rowCount) rows are missing one or both variables and are excluded.")
+            notes.append(String(localized: "\(dropped) of \(rowCount) rows are missing one or both variables and are excluded."))
         }
 
         let orderedRows = rowLevels.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -438,7 +440,7 @@ nonisolated enum AnalysisKernel {
         let rowTotals = orderedRows.map { row in orderedColumns.reduce(0) { $0 + (counts[row]?[$1] ?? 0) } }
         let columnTotals = orderedColumns.map { column in orderedRows.reduce(0) { $0 + (counts[$1]?[column] ?? 0) } }
         let grand = rowTotals.reduce(0, +)
-        guard grand > 0 else { throw CSVAnalysisError.notEnoughData("No complete rows to test.") }
+        guard grand > 0 else { throw CSVAnalysisError.notEnoughData(String(localized: "No complete rows to test.")) }
 
         // The expected-count rule is reported, never enforced: a sparse table is
         // the analyst's call, and silently refusing to compute is its own error.
@@ -460,19 +462,19 @@ nonisolated enum AnalysisKernel {
         let degreesOfFreedom = (orderedRows.count - 1) * (orderedColumns.count - 1)
         let smaller = Double(min(orderedRows.count, orderedColumns.count) - 1)
         if sparse > 0 {
-            notes.append("\(sparse) of \(orderedRows.count * orderedColumns.count) cells expect fewer than 5 observations. Infer with caution.")
+            notes.append(String(localized: "\(sparse) of \(orderedRows.count * orderedColumns.count) cells expect fewer than 5 observations. Infer with caution."))
         }
 
         return [
             AnalysisResultTable(
-                caption: "Pearson's Chi-Square Test of Independence (Two-Sided)",
+                caption: String(localized: "Pearson's Chi-Square Test of Independence (Two-Sided)"),
                 columns: ["χ²", "df", "N", "p", "Cramér's V"],
                 rows: [[.number(chiSquare), .count(degreesOfFreedom), .count(grand),
                         .probability(Distributions.upperChiSquare(chiSquare, df: Double(degreesOfFreedom))),
                         .number((chiSquare / (Double(grand) * smaller)).squareRoot())]]
             ),
             AnalysisResultTable(
-                caption: "Expected counts under independence.",
+                caption: String(localized: "Expected counts under independence."),
                 columns: ["\(rowReference.label) ╲ \(columnReference.label)"] + orderedColumns,
                 rows: expectedRows
             ),
@@ -513,17 +515,17 @@ nonisolated enum AnalysisKernel {
             collected[label, default: []].append(value)
         }
         guard !collected.isEmpty else {
-            throw CSVAnalysisError.notEnoughData("No rows have both \(outcome.label) and \(factor.label).")
+            throw CSVAnalysisError.notEnoughData(String(localized: "No rows have both \(outcome.label) and \(factor.label)."))
         }
         guard collected.count <= Self.groupLimit else {
             throw CSVAnalysisError.tooManyLevels(
-                "\(factor.label) has \(collected.count) levels. Grouping is limited to \(Self.groupLimit); this looks like an identifier rather than a factor.")
+                String(localized: "\(factor.label) has \(collected.count) levels. Grouping is limited to \(Self.groupLimit); this looks like an identifier rather than a factor."))
         }
         if dropped > 0 {
-            notes.append("\(dropped) of \(rowCount) rows are missing the outcome or the group and are excluded.")
+            notes.append(String(localized: "\(dropped) of \(rowCount) rows are missing the outcome or the group and are excluded."))
         }
         if !values.invalidRows.isEmpty {
-            notes.append("\(values.invalidRows.count) cells of \(outcome.label) were not numbers.")
+            notes.append(String(localized: "\(values.invalidRows.count) cells of \(outcome.label) were not numbers."))
         }
         let ordered = order.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         return ordered.map { (level: $0, values: collected[$0] ?? []) }
@@ -533,7 +535,7 @@ nonisolated enum AnalysisKernel {
                                           label: String) -> AnalysisResultTable {
         AnalysisResultTable(
             caption: nil,
-            columns: [label, "N", "Mean", "SD", "SE"],
+            columns: [label, "N", String(localized: "Mean"), "SD", "SE"],
             rows: groups.map { group in
                 let summary = Statistics.describe(group.values)
                 let standardError = summary.standardDeviation.map { $0 / Double(group.values.count).squareRoot() }
@@ -556,18 +558,18 @@ nonisolated enum AnalysisKernel {
         let column = try Self.numeric(reference, snapshot, missingCodes)
         let sample = column.values.compactMap { $0 }
         if !column.missingRows.isEmpty || !column.invalidRows.isEmpty {
-            notes.append("\(reference.label): \(column.missingRows.count) missing, \(column.invalidRows.count) unusable of \(column.values.count) rows.")
+            notes.append(String(localized: "\(reference.label): \(column.missingRows.count) missing, \(column.invalidRows.count) unusable of \(column.values.count) rows."))
         }
         if step.missing == .fail, sample.count != column.values.count {
             throw CSVAnalysisError.missingValues(
-                "\(column.values.count - sample.count) rows are missing or unusable, and this step is set to fail on missing.")
+                String(localized: "\(column.values.count - sample.count) rows are missing or unusable, and this step is set to fail on missing."))
         }
         guard let test = Statistics.oneSampleT(sample, testValue: testValue) else {
-            throw CSVAnalysisError.notEnoughData("A one-sample t test needs at least two usable values with some spread.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "A one-sample t test needs at least two usable values with some spread."))
         }
         return [AnalysisResultTable(
-            caption: "Two-sided test of H₀: μ = \(testValue).",
-            columns: ["N", "Mean", "SD", "Mean − \(testValue)", "t", "df", "p", "95% CI low", "95% CI high"],
+            caption: String(localized: "Two-sided test of H₀: μ = \(testValue.formatted())."),
+            columns: ["N", String(localized: "Mean"), "SD", String(localized: "Mean − \(testValue.formatted())", comment: "Column header: the sample mean minus the tested value."), "t", "df", "p", "95% CI LL", "95% CI UL"],
             rows: [[.count(sample.count), .number(test.mean), .number(test.standardDeviation),
                     .number(test.difference), .number(test.t), .count(test.degreesOfFreedom),
                     .probability(test.p), .number(test.lowerBound), .number(test.upperBound)]]
@@ -589,15 +591,15 @@ nonisolated enum AnalysisKernel {
         // quietly switching to an ANOVA.
         guard groups.count == 2 else {
             throw CSVAnalysisError.notEnoughData(
-                "\(group.label) has \(groups.count) level\(groups.count == 1 ? "" : "s"). An independent-samples t test needs exactly two; use One-Way ANOVA for more.")
+                String(localized: "\(group.label) has \(groups.count) levels. An independent-samples t test needs exactly two; use One-Way ANOVA for more."))
         }
         guard let test = Statistics.independentT(groups[0].values, groups[1].values, variance: variance) else {
-            throw CSVAnalysisError.notEnoughData("Each group needs at least two usable values with some spread.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "Each group needs at least two usable values with some spread."))
         }
         var tables = [Self.groupDescriptives(groups, label: group.label)]
         tables.append(AnalysisResultTable(
-            caption: "\(variance.rawValue) two-sided test of H₀: μ₁ = μ₂, as \(groups[0].level) − \(groups[1].level).",
-            columns: ["Difference", "SE", "t", "df", "p", "95% CI low", "95% CI high"],
+            caption: String(localized: "\(variance.displayName) two-sided test of H₀: μ₁ = μ₂, as \(groups[0].level) − \(groups[1].level).", comment: "%1$@ is the variance assumption; %2$@ and %3$@ are the two group levels."),
+            columns: [String(localized: "Difference", comment: "Column header: difference between the two group means."), "SE", "t", "df", "p", "95% CI LL", "95% CI UL"],
             rows: [[.number(test.difference), .number(test.standardError), .number(test.t),
                     .number(test.degreesOfFreedom), .probability(test.p),
                     .number(test.lowerBound), .number(test.upperBound)]]
@@ -631,15 +633,15 @@ nonisolated enum AnalysisKernel {
         // A pair with either half absent is not a pair, under any policy.
         let pairs = Self.completePairs(left.values, right.values, limitedTo: nil)
         if pairs.left.count != rowCount {
-            notes.append("\(rowCount - pairs.left.count) of \(rowCount) rows are incomplete in one column and are excluded.")
+            notes.append(String(localized: "\(rowCount - pairs.left.count) of \(rowCount) rows are incomplete in one column and are excluded."))
         }
         let differences = zip(pairs.left, pairs.right).map(-)
         guard let test = Statistics.oneSampleT(differences, testValue: 0) else {
-            throw CSVAnalysisError.notEnoughData("A paired t test needs at least two complete pairs that are not all identical.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "A paired t test needs at least two complete pairs that are not all identical."))
         }
         return [AnalysisResultTable(
-            caption: "Two-sided test of H₀: μ difference = 0, as \(first.label) − \(second.label).",
-            columns: ["Pairs", "Mean difference", "SD", "SE", "t", "df", "p", "95% CI low", "95% CI high"],
+            caption: String(localized: "Two-sided test of H₀: μ difference = 0, as \(first.label) − \(second.label)."),
+            columns: [String(localized: "Pairs", comment: "Column header: number of complete pairs."), String(localized: "Mean difference"), "SD", "SE", "t", "df", "p", "95% CI LL", "95% CI UL"],
             rows: [[.count(differences.count), .number(test.mean), .number(test.standardDeviation),
                     .number(test.standardError), .number(test.t), .count(test.degreesOfFreedom),
                     .probability(test.p), .number(test.lowerBound), .number(test.upperBound)]]
@@ -657,24 +659,24 @@ nonisolated enum AnalysisKernel {
         let groups = try Self.groups(outcome: outcome, factor: factor, step: step,
                                      snapshot: snapshot, missingCodes: missingCodes, notes: &notes)
         guard groups.count >= 2 else {
-            throw CSVAnalysisError.notEnoughData("A one-way ANOVA needs at least two groups.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "A one-way ANOVA needs at least two groups."))
         }
         guard let model = Statistics.oneWayANOVA(groups.map(\.values)) else {
-            throw CSVAnalysisError.notEnoughData("Each group needs at least one value, and the groups together need some spread.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "Each group needs at least one value, and the groups together need some spread."))
         }
-        notes.append("Assumes equal variances across groups; Levene's test is reported below.")
+        notes.append(String(localized: "Assumes equal variances across groups; Levene's test is reported below."))
         var tables = [
             Self.groupDescriptives(groups, label: factor.label),
             AnalysisResultTable(
-                caption: "One-way analysis of variance. η² is the share of variance the grouping accounts for.",
-                columns: ["Source", "SS", "df", "MS", "F", "p", "η²"],
+                caption: String(localized: "One-way analysis of variance. η² is the share of variance the grouping accounts for."),
+                columns: [String(localized: "Source", comment: "ANOVA table column header: the source of variation."), "SS", "df", "MS", "F", "p", "η²"],
                 rows: [
-                    [.text("Between groups"), .number(model.betweenSumOfSquares), .count(model.numeratorDF),
+                    [.text(String(localized: "Between groups", comment: "ANOVA row: variation between group means.")), .number(model.betweenSumOfSquares), .count(model.numeratorDF),
                      .number(model.betweenMeanSquare), .number(model.f), .probability(model.p),
                      .number(model.etaSquared)],
-                    [.text("Within groups"), .number(model.withinSumOfSquares), .count(model.denominatorDF),
+                    [.text(String(localized: "Within groups", comment: "ANOVA row: variation within groups.")), .number(model.withinSumOfSquares), .count(model.denominatorDF),
                      .number(model.withinMeanSquare), .missing, .missing, .missing],
-                    [.text("Total"), .number(model.betweenSumOfSquares + model.withinSumOfSquares),
+                    [.text(String(localized: "Total", comment: "Table row or column label: the sum across all categories.")), .number(model.betweenSumOfSquares + model.withinSumOfSquares),
                      .count(model.numeratorDF + model.denominatorDF), .missing, .missing, .missing, .missing],
                 ]
             ),
@@ -702,11 +704,11 @@ nonisolated enum AnalysisKernel {
         notes: inout [String]
     ) throws -> [AnalysisResultTable] {
         guard factors.count >= 2 else {
-            throw CSVAnalysisError.invalidStep("A factorial ANOVA needs at least two factors; use One-Way ANOVA for one.")
+            throw CSVAnalysisError.invalidStep(String(localized: "A factorial ANOVA needs at least two factors; use One-Way ANOVA for one."))
         }
         let indices = [outcome.index] + factors.map(\.index)
         guard Set(indices).count == indices.count else {
-            throw CSVAnalysisError.invalidStep("The outcome and each factor must be different columns.")
+            throw CSVAnalysisError.invalidStep(String(localized: "The outcome and each factor must be different columns."))
         }
         let values = try Self.numeric(outcome, snapshot, missingCodes)
         let labels = try factors.map { try Self.text($0, snapshot, missingCodes) }
@@ -716,10 +718,10 @@ nonisolated enum AnalysisKernel {
                                          rowCount: rowCount) ?? []
         let rows = usable.sorted()
         if rows.count != rowCount {
-            notes.append("\(rowCount - rows.count) of \(rowCount) rows are missing the outcome or a factor and are excluded.")
+            notes.append(String(localized: "\(rowCount - rows.count) of \(rowCount) rows are missing the outcome or a factor and are excluded."))
         }
         if !values.invalidRows.isEmpty {
-            notes.append("\(values.invalidRows.count) cells of \(outcome.label) were not numbers.")
+            notes.append(String(localized: "\(values.invalidRows.count) cells of \(outcome.label) were not numbers."))
         }
 
         // Each factor's levels in reading order, and every row as the position
@@ -730,11 +732,11 @@ nonisolated enum AnalysisKernel {
             let found = Set(rows.compactMap { column.values[$0] })
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             guard found.count >= 2 else {
-                throw CSVAnalysisError.notEnoughData("\(factor.label) has \(found.count) level\(found.count == 1 ? "" : "s") among the usable rows; a factor needs at least two.")
+                throw CSVAnalysisError.notEnoughData(String(localized: "\(factor.label) has \(found.count) levels among the usable rows; a factor needs at least two."))
             }
             guard found.count <= Self.groupLimit else {
                 throw CSVAnalysisError.tooManyLevels(
-                    "\(factor.label) has \(found.count) levels. Grouping is limited to \(Self.groupLimit); this looks like an identifier rather than a factor.")
+                    String(localized: "\(factor.label) has \(found.count) levels. Grouping is limited to \(Self.groupLimit); this looks like an identifier rather than a factor."))
             }
             let position = Dictionary(uniqueKeysWithValues: found.enumerated().map { ($1, $0) })
             levels.append(found)
@@ -754,24 +756,24 @@ nonisolated enum AnalysisKernel {
         if let empty = combinations.first(where: { cells[$0] == nil }) {
             let named = zip(levels, empty).map { $0[$1] }.joined(separator: " × ")
             throw CSVAnalysisError.notEnoughData(
-                "No rows fall in \(named). Every combination of levels needs at least one case.")
+                String(localized: "No rows fall in \(named). Every combination of levels needs at least one case."))
         }
 
         guard let model = Statistics.factorialANOVA(outcome: rows.map { values.values[$0] ?? 0 },
                                                     levels: coded, levelCounts: levels.map(\.count)) else {
             throw CSVAnalysisError.notEnoughData(
-                "Could not fit: there are too few rows for \(combinations.count) cells, or the outcome has no spread within them.")
+                String(localized: "Could not fit: there are too few rows for \(combinations.count) cells, or the outcome has no spread within them."))
         }
         let sizes = Set(cells.values.map(\.count))
         if sizes.count > 1 {
-            notes.append("The cells have unequal sizes, so each effect is tested after all the others (Type III) and the sums of squares do not add up to the total.")
+            notes.append(String(localized: "The cells have unequal sizes, so each effect is tested after all the others (Type III) and the sums of squares do not add up to the total."))
         }
         notes.append(leveneCaption.self())
 
         let names = factors.map(\.label)
         var tables = [AnalysisResultTable(
             caption: nil,
-            columns: names + ["N", "Mean", "SD"],
+            columns: names + ["N", String(localized: "Mean"), "SD"],
             rows: combinations.map { combination in
                 let sample = cells[combination] ?? []
                 let summary = Statistics.describe(sample)
@@ -783,16 +785,16 @@ nonisolated enum AnalysisKernel {
         )]
         let residualMeanSquare = model.residualSumOfSquares / Double(model.residualDF)
         tables.append(AnalysisResultTable(
-            caption: "Type III sums of squares with sum-to-zero coding. Partial η² is each effect's share of the variances",
-            columns: ["Source", "SS", "df", "MS", "F", "p", "Partial η²"],
+            caption: String(localized: "Type III sums of squares with sum-to-zero coding. Partial η² is each effect's share of the variance."),
+            columns: [String(localized: "Source", comment: "ANOVA table column header: the source of variation."), "SS", "df", "MS", "F", "p", String(localized: "Partial η²", comment: "Column header: partial eta squared effect size.")],
             rows: model.terms.map { term in
                 [.text(term.factors.map { names[$0] }.joined(separator: " × ")),
                  .number(term.sumOfSquares), .count(term.df), .number(term.sumOfSquares / Double(term.df)),
                  .number(term.f), .probability(term.p), .number(term.partialEtaSquared)]
             } + [
-                [.text("Residual"), .number(model.residualSumOfSquares), .count(model.residualDF),
+                [.text(String(localized: "Residual", comment: "ANOVA row: unexplained variation.")), .number(model.residualSumOfSquares), .count(model.residualDF),
                  .number(residualMeanSquare), .missing, .missing, .missing],
-                [.text("Corrected total"), .number(model.totalSumOfSquares), .count(model.observations - 1),
+                [.text(String(localized: "Corrected total", comment: "ANOVA row: total variation around the grand mean.")), .number(model.totalSumOfSquares), .count(model.observations - 1),
                  .missing, .missing, .missing, .missing],
             ]
         ))
@@ -820,10 +822,10 @@ nonisolated enum AnalysisKernel {
         notes: inout [String]
     ) throws -> [AnalysisResultTable] {
         guard !predictors.isEmpty else {
-            throw CSVAnalysisError.notEnoughData("A regression needs at least one predictor.")
+            throw CSVAnalysisError.notEnoughData(String(localized: "A regression needs at least one predictor."))
         }
         guard !predictors.contains(where: { $0.column.index == outcomeReference.index }) else {
-            throw CSVAnalysisError.invalidStep("The outcome cannot also be a predictor.")
+            throw CSVAnalysisError.invalidStep(String(localized: "The outcome cannot also be a predictor."))
         }
         let outcomeColumn = try Self.numeric(outcomeReference, snapshot, missingCodes)
         let rowCount = snapshot.table.rows.count
@@ -853,7 +855,7 @@ nonisolated enum AnalysisKernel {
                                          rowCount: rowCount) ?? []
         let ordered = usable.sorted()
         if ordered.count != rowCount {
-            notes.append("\(rowCount - ordered.count) of \(rowCount) rows are incomplete across the outcome and predictors and are excluded.")
+            notes.append(String(localized: "\(rowCount - ordered.count) of \(rowCount) rows are incomplete across the outcome and predictors and are excluded."))
         }
 
         var design: [[Double]] = []
@@ -869,16 +871,16 @@ nonisolated enum AnalysisKernel {
                     let levels = Set(present).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                     guard levels.count >= 2 else {
                         throw CSVAnalysisError.notEnoughData(
-                            "\(predictor.column.label) has only one level among the usable rows, so it cannot be a predictor.")
+                            String(localized: "\(predictor.column.label) has only one level among the usable rows, so it cannot be a predictor."))
                     }
                     guard levels.count <= Self.factorLevelLimit else {
                         throw CSVAnalysisError.tooManyLevels(
-                            "\(predictor.column.label) has \(levels.count) levels. A categorical predictor is limited to \(Self.factorLevelLimit); this looks like an identifier.")
+                            String(localized: "\(predictor.column.label) has \(levels.count) levels. A categorical predictor is limited to \(Self.factorLevelLimit); this looks like an identifier."))
                     }
                     let reference = predictor.referenceLevel ?? levels[0]
                     guard levels.contains(reference) else {
                         throw CSVAnalysisError.invalidStep(
-                            "\(predictor.column.label) has no level “\(reference)” to hold out. Available: \(levels.joined(separator: ", ")).")
+                            String(localized: "\(predictor.column.label) has no level “\(reference)” to hold out. Available: \(levels.joined(separator: ", "))."))
                     }
                     // One indicator per level except the reference. Coding all of
                     // them would make the design exactly rank deficient against
@@ -887,7 +889,7 @@ nonisolated enum AnalysisKernel {
                         design.append(present.map { $0 == level ? 1 : 0 })
                         names.append("\(predictor.column.label) = \(level)")
                     }
-                    notes.append("\(predictor.column.label) is dummy coded against “\(reference)”; each coefficient is the difference from that reference.")
+                    notes.append(String(localized: "\(predictor.column.label) is dummy coded against “\(reference)”; each coefficient is the difference from that reference."))
                     if levels.count > 2 { multiLevelFactors += 1 }
             }
         }
@@ -895,44 +897,50 @@ nonisolated enum AnalysisKernel {
         guard let model = Statistics.regression(outcome: ordered.map { outcomeColumn.values[$0] ?? 0 },
                                                 predictors: design, names: names) else {
             throw CSVAnalysisError.notEnoughData(
-                "Could not fit: the predictors are collinear, the outcome has no spread, or there are too few complete rows for \(design.count) term\(design.count == 1 ? "" : "s") plus an intercept.")
+                String(localized: "Could not fit: the predictors are collinear, the outcome has no spread, or there are too few complete rows for \(design.count) terms plus an intercept."))
         }
         if let worst = model.terms.compactMap(\.varianceInflation).max(), worst >= 10 {
-            notes.append("Highest variance inflation is \(String(format: "%.1f", worst)). Above about 10 the predictors overlap enough that individual coefficients are hard to read, even though the fit is sound.")
+            notes.append(String(localized: "Highest variance inflation is \(worst.formatted(.number.precision(.fractionLength(1)))). Above about 10 the predictors overlap enough that individual coefficients are hard to read, even though the fit is sound."))
         }
         if multiLevelFactors > 0 {
-            notes.append("Inflation factors are per indicator, not per variable, so for a factor with more than two levels they shift with the reference level. A generalized VIF would be the term-level measure.")
+            notes.append(String(localized: "Inflation factors are per indicator, not per variable, so for a factor with more than two levels they shift with the reference level. A generalized VIF would be the term-level measure."))
         }
 
-        var coefficientColumns = ["Term", "B", "SE", "β", "t", "p", "95% CI low", "95% CI high"]
+        
+        var coefficientColumns = [
+            String(localized: "Term", comment: "Regression coefficient table: predictor name column."),
+            "B", "SE", "β", "t", "p", "95% CI LL", "95% CI UL",
+        ]
         let reportsInflation = model.terms.contains { $0.varianceInflation != nil }
         if reportsInflation { coefficientColumns.append("VIF") }
 
         let total = model.regressionSumOfSquares + model.residualSumOfSquares
         return [
             AnalysisResultTable(
-                caption: "Ordinary least squares with an intercept.",
-                columns: ["N", "R", "R²", "Adjusted R²", "SE of estimate"],
+                caption: String(localized: "Ordinary least squares with an intercept."),
+                columns: ["N", "R", "R²", String(localized: "Adjusted R²"),
+                          String(localized: "SE of estimate", comment: "Column header: standard error of the regression estimate.")],
                 rows: [[.count(model.observations), .number(model.rSquared.squareRoot()),
                         .number(model.rSquared), .number(model.adjustedRSquared),
                         .number(model.residualStandardError)]]
             ),
             AnalysisResultTable(
-                caption: "Does the model explain more than nothing?",
-                columns: ["Source", "SS", "df", "MS", "F", "p"],
+                caption: String(localized: "Does the model explain more than nothing?", comment: "Caption for the regression ANOVA table."),
+                columns: [String(localized: "Source", comment: "ANOVA table column header: the source of variation."), "SS", "df", "MS", "F", "p"],
                 rows: [
-                    [.text("Regression"), .number(model.regressionSumOfSquares), .count(model.numeratorDF),
+                    [.text(String(localized: "Regression", comment: "ANOVA row: variation explained by the regression model.")), .number(model.regressionSumOfSquares), .count(model.numeratorDF),
                      .number(model.regressionSumOfSquares / Double(model.numeratorDF)),
                      .number(model.f), .probability(model.p)],
-                    [.text("Residual"), .number(model.residualSumOfSquares), .count(model.denominatorDF),
+                    [.text(String(localized: "Residual", comment: "ANOVA row: unexplained variation.")), .number(model.residualSumOfSquares), .count(model.denominatorDF),
                      .number(model.residualSumOfSquares / Double(model.denominatorDF)), .missing, .missing],
-                    [.text("Total"), .number(total),
+                    [.text(String(localized: "Total", comment: "Table row or column label: the sum across all categories.")), .number(total),
                      .count(model.numeratorDF + model.denominatorDF), .missing, .missing, .missing],
                 ]
             ),
             AnalysisResultTable(
-                caption: "β is the coefficient in standard deviations." + (reportsInflation
-                    ? " VIF is how far collinearity widens each standard error." : ""),
+                caption: reportsInflation
+                    ? String(localized: "β is the coefficient in standard deviations. VIF is how far collinearity widens each standard error.")
+                    : String(localized: "β is the coefficient in standard deviations."),
                 columns: coefficientColumns,
                 rows: model.terms.map { term in
                     var row: [AnalysisCell] = [
@@ -1334,7 +1342,7 @@ nonisolated enum Statistics {
                 }
             }
             built.append(Regression.Term(
-                name: index == 0 ? "(Intercept)" : names[index - 1],
+                name: index == 0 ? String(localized: "(Intercept)", comment: "Regression term name for the constant.") : names[index - 1],
                 estimate: estimate,
                 standardError: standardError,
                 standardized: standardized,

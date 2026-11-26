@@ -7,7 +7,7 @@ nonisolated struct CSVAnalysisSnapshot: Sendable {
         case allRows, visibleRows
 
         var id: String { self.rawValue }
-        var label: String { self == .allRows ? "All Rows" : "Filtered Rows" }
+        var label: String { self == .allRows ? String(localized: "All Rows") : String(localized: "Filtered Rows") }
     }
 
     let table: CSVTable
@@ -83,8 +83,12 @@ nonisolated struct CSVAnalysisSnapshot: Sendable {
 
     /// Identifies these exact cells. Two captures with the same fingerprint
     /// produce the same numbers, which is what lets a result say it is stale.
-    var fingerprint: String {
-        SHA256.hash(data: Data(self.csvText.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    var fingerprint: String { Self.fingerprint(of: self.table) }
+
+    /// The fingerprint an all-rows capture of `table` would have, for telling
+    /// whether a dataset still holds the cells a saved output read.
+    static func fingerprint(of table: CSVTable) -> String {
+        SHA256.hash(data: Data(CSVEngine.generate(from: table).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     func inputSummary(dataset: String, scope: Scope) -> AnalysisInputSummary {
@@ -94,7 +98,9 @@ nonisolated struct CSVAnalysisSnapshot: Sendable {
             rowCount: self.table.rows.count,
             columnCount: self.table.columns.count,
             fingerprint: self.fingerprint,
-            capturedAt: Date()
+            // To the second, as the output file records it, so a saved output
+            // reads back exactly as it ran.
+            capturedAt: Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down))
         )
     }
 }

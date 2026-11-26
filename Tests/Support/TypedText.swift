@@ -15,7 +15,7 @@ final class TypedText: PendingMarkdownSource {
 
     func takeRichText() throws -> Data? {
         defer { text = nil }
-        let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen)
+        let style = MarkdownStyleSheet.editor(.screen)
         return try text.map { try ManuscriptDocument.encode(NSAttributedString(string: $0, attributes: style.bodyAttributes)) }
     }
 }

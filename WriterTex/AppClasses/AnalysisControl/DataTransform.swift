@@ -60,7 +60,7 @@ nonisolated enum DataTransform {
     /// Puts `cells` in the column headed `target`, or in a new one at the end.
     static func write(_ cells: [String], into target: String, in table: inout CSVTable) throws {
         let target = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { throw FormulaError(message: "Name the variable to overwrite.") }
+        guard !target.isEmpty else { throw FormulaError(message: String(localized: "Name the variable to overwrite.")) }
         let column = table.columns.firstIndex(of: target) ?? table.columns.count
         if column == table.columns.count { table.columns.append(target) }
         for row in table.rows.indices {
@@ -244,10 +244,10 @@ nonisolated enum DataTransform {
         }
 
         mutating func parse() throws -> Expression {
-            guard !self.characters.isEmpty else { throw FormulaError(message: "Enter syntax to compute.") }
+            guard !self.characters.isEmpty else { throw FormulaError(message: String(localized: "Enter syntax to compute.")) }
             let expression = try self.comparison()
             self.skipSpaces()
-            guard self.position == self.characters.count else { throw self.error("Unexpected “\(self.characters[self.position])”") }
+            guard self.position == self.characters.count else { throw self.error(String(localized: "Unexpected “\(String(self.characters[self.position]))”", comment: "%@ is the unexpected character.")) }
             return expression
         }
 
@@ -296,11 +296,11 @@ nonisolated enum DataTransform {
 
         private mutating func primary() throws -> Expression {
             self.skipSpaces()
-            guard self.position < self.characters.count else { throw self.error("Incomplete syntax.") }
+            guard self.position < self.characters.count else { throw self.error(String(localized: "Incomplete syntax.")) }
             let character = self.characters[self.position]
             if self.take("(") {
                 let expression = try self.comparison()
-                guard self.take(")") else { throw self.error("Expected “)”") }
+                guard self.take(")") else { throw self.error(String(localized: "Expected “)”")) }
                 return expression
             }
             if character == "\"" { return .literal(.text(try self.quoted())) }
@@ -308,7 +308,7 @@ nonisolated enum DataTransform {
                 self.position += 1
                 let start = self.position
                 while self.position < self.characters.count, self.characters[self.position] != "]" { self.position += 1 }
-                guard self.position < self.characters.count else { throw self.error("Expected “]”") }
+                guard self.position < self.characters.count else { throw self.error(String(localized: "Expected “]”")) }
                 let name = String(self.characters[start..<self.position])
                 self.position += 1
                 return .column(try self.column(named: name))
@@ -329,21 +329,32 @@ nonisolated enum DataTransform {
                 default: return .column(try self.column(named: name))
                 }
             }
-            throw self.error("Unexpected “\(character)”")
+            throw self.error(String(localized: "Unexpected “\(String(character))”", comment: "%@ is the unexpected character."))
         }
 
         private mutating func call(_ name: String) throws -> Expression {
-            guard let function = Function(rawValue: name.uppercased()) else { throw self.error("There is no function \(name.uppercased())") }
+            guard let function = Function(rawValue: name.uppercased()) else { throw self.error(String(localized: "There is no function \(name.uppercased())", comment: "%@ is a function name.")) }
             var arguments: [Expression] = []
             if !self.take(")") {
                 repeat { arguments.append(try self.comparison()) } while self.take(",")
-                guard self.take(")") else { throw self.error("Expected “,” or “)” in \(function.rawValue)") }
+                guard self.take(")") else { throw self.error(String(localized: "Expected “,” or “)” in \(function.rawValue)", comment: "%@ is a function name.")) }
             }
             guard function.arity.contains(arguments.count) else {
                 let range = function.arity
-                let count = range.upperBound == Int.max ? "at least \(range.lowerBound)"
-                    : range.count == 1 ? "\(range.lowerBound)" : "\(range.lowerBound) or \(range.upperBound)"
-                throw FormulaError(message: "\(function.rawValue) takes \(count) argument\(range == 1...1 ? "" : "s").")
+                let name = function.rawValue
+                // Whole sentences per shape, so each language can phrase and pluralize them.
+                let message = if range.upperBound == Int.max {
+                    range.lowerBound == 1
+                        ? String(localized: "\(name) takes at least 1 argument.", comment: "%@ is a function name.")
+                        : String(localized: "\(name) takes at least \(range.lowerBound) arguments.", comment: "%1$@ is a function name.")
+                } else if range.count == 1 {
+                    range.lowerBound == 1
+                        ? String(localized: "\(name) takes 1 argument.", comment: "%@ is a function name.")
+                        : String(localized: "\(name) takes \(range.lowerBound) arguments.", comment: "%1$@ is a function name.")
+                } else {
+                    String(localized: "\(name) takes \(range.lowerBound) or \(range.upperBound) arguments.", comment: "%1$@ is a function name.")
+                }
+                throw FormulaError(message: message)
             }
             return .call(function, arguments)
         }
@@ -352,7 +363,7 @@ nonisolated enum DataTransform {
             if let index = self.columns.firstIndex(of: name) { return index }
             let folded = self.columns.indices.filter { self.columns[$0].caseInsensitiveCompare(name) == .orderedSame }
             guard folded.count == 1 else {
-                throw FormulaError(message: folded.isEmpty ? "No variable is named “\(name)”." : "More than one variable is named “\(name)”.")
+                throw FormulaError(message: folded.isEmpty ? String(localized: "No variable is named “\(name)”.") : String(localized: "More than one variable is named “\(name)”."))
             }
             return folded[0]
         }
@@ -370,7 +381,7 @@ nonisolated enum DataTransform {
                 }
                 text.append(character)
             }
-            throw self.error("Expected a closing quote")
+            throw self.error(String(localized: "Expected a closing quote"))
         }
 
         private mutating func number() throws -> Double {
@@ -384,7 +395,7 @@ nonisolated enum DataTransform {
                 while self.position < self.characters.count, self.characters[self.position].isNumber { self.position += 1 }
             }
             guard let value = Double(String(self.characters[start..<self.position])) else {
-                throw self.error("“\(String(self.characters[start..<self.position]))” isn’t a number")
+                throw self.error(String(localized: "“\(String(self.characters[start..<self.position]))” isn’t a number"))
             }
             return value
         }
@@ -404,7 +415,7 @@ nonisolated enum DataTransform {
         }
 
         private func error(_ message: String) -> FormulaError {
-            FormulaError(message: "\(message) at character \(self.position + 1).")
+            FormulaError(message: String(localized: "\(message) at character \(self.position + 1).", comment: "%1$@ is a syntax error; %2$lld is its position in the formula."))
         }
     }
 }

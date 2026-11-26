@@ -9,28 +9,67 @@ import UniformTypeIdentifiers
 
 
 struct TableOfContentsSidebar: View {
-    // Pass the extracted dynamic headings array into this view
     let headings: [DecodedHeading]
-    var body: some View {
-        List(headings) { heading in
-            HStack(alignment: .top, spacing: 4) {
-                    Text(heading.text)
-                        .font(fontForLevel(heading.level))
-                        .lineLimit(1)
-            }
-            .padding(.leading, CGFloat(heading.level - 1) * 6)
-            .padding(.vertical, 2)
-        }
+    let session: ManuscriptSession
+    @State private var selectedHeaderID: UUID?
+    @State private var expandedIDs: Set<Int> = []
+    @State private var collapsedIDs: Set<Int> = []
+    /// The manuscript editor's session, which scrolls a tapped heading into view.
+    let editor: EditorSession
+    @State private var isExpanded = false
+    // Computes visible rows directly from headings minus anything the user manually collapsed.
+    // Because we track `collapsedIDs` (starts empty), EVERYTHING starts 100% expanded on frame 1!
+    private var visibleRows: [FlattenedHeading] {
+        let tree = HeadingNode.buildTree(from: headings)
+        return HeadingNode.flatten(tree, collapsedIDs: collapsedIDs)
     }
 
-    // Optional helper to adjust font weight/size depending on heading level
+    var body: some View {
+        List(visibleRows) { row in
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        if collapsedIDs.contains(row.id) {
+                            collapsedIDs.remove(row.id)
+                        } else {
+                            collapsedIDs.insert(row.id)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(row.hasChildren ? Color.secondary : Color.clear)
+                        .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Text(row.heading.text)
+                    .font(fontForLevel(row.heading.level))
+                    .foregroundStyle(row.heading.level >= 5 ? .secondary : .primary)
+                    .lineLimit(1)
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        editor.jump(to: row.heading.location)
+                    }
+
+            }
+            .padding(.leading, CGFloat(row.depth) * 14)
+        }
+        .listStyle(.inset)
+    }
+
     private func fontForLevel(_ level: Int) -> Font {
         switch level {
-            case 1:  return .system(.title2).bold()
-            case 2:  return .system(.title3).weight(.semibold)
-            case 3: return .system(.headline).weight(.medium)
-            case 4: return .system(.headline).italic()
-            default: return .system(.body).italic()
+        case 1: return .system(.title2).bold()
+        case 2: return .system(.title3).weight(.semibold)
+        case 3: return .system(.headline).weight(.medium)
+        case 4: return .system(.subheadline).weight(.semibold)
+        case 5: return .system(.callout).italic()
+        case 6: return .system(.footnote).italic()
+        default: return .system(.body)
         }
     }
 }
@@ -40,8 +79,8 @@ enum SidebarTabs: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-            case .file: return "File"
-            case .outline: return "Outline"
+            case .file: return String(localized: "File")
+            case .outline: return String(localized: "Outline")
         }
     }
     var icon: String {
@@ -62,13 +101,10 @@ enum SidebarTabs: String, CaseIterable, Identifiable {
 /// A manuscript window's sidebar: the manuscript and the one .bib it cites.
 struct ManuscriptSidebar: View {
     let session: ManuscriptSession
+    let editor: EditorSession
 
     let headings: [DecodedHeading]
-
-
-
-    @State private var selectedTab: SidebarTabs = .file
-
+    @Binding var selectedTab: SidebarTabs
 
     var body: some View {
         Group {
@@ -85,23 +121,15 @@ struct ManuscriptSidebar: View {
                         }
                     }
                 case .outline:
-                    TableOfContentsSidebar(headings: headings)
+                    TableOfContentsSidebar(
+                        headings: headings,
+                        session: session,
+                        editor: editor
+                    )
             }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .paneBar(.top) {
-            PaneBar {
-                FillingTabStrip(
-                    accessibilityLabel: "Writing Sidebar Tabs",
-                    tabs: SidebarTabs.allCases,
-                    selection: $selectedTab) { tab in
-                        tab.rawValue
-                    } content: { tab in
-                            .label(tab.nsImage, tab.title)
-                    }
-            }
-        }
     }
 }
 
@@ -158,7 +186,7 @@ struct NotebookSidebar: View {
     let model: NotebookModel
     @Binding var selection: String?
     @Binding var showsNotebook: Bool
-    @State private var isImporting = false
+    @Binding var isImporting: Bool
     @State private var importFailure: String?
     @State private var pendingRemoval: String?
 
@@ -169,6 +197,10 @@ struct NotebookSidebar: View {
                     Label(name, systemImage: "tablecells")
                         .tag(name)
                         .contextMenu {
+                            Button("Duplicate") {
+                                if let copy = model.duplicateDataset(name) { selection = copy }
+                            }
+                            .disabled(model.availableDatasets.count >= NotebookPackage.datasetLimit)
                             Button("Remove from Notebook…", role: .destructive) { pendingRemoval = name }
                         }
                 }
@@ -191,24 +223,6 @@ struct NotebookSidebar: View {
         .onChange(of: selection) { if selection != nil { showsNotebook = false } }
         .onChange(of: model.availableDatasets) {
             if let selection, !model.availableDatasets.contains(selection) { self.selection = nil }
-        }
-        .paneBar(.top) {
-            PaneBar {
-                Spacer()
-                DynamicLiquidGlassStrip {
-                    Toggle(isOn: $showsNotebook) {
-                        Label(showsNotebook ? "Analyses" : "Dataset",
-                              systemImage: showsNotebook ? "graph.2d" : "tablecells.fill.badge.ellipsis")
-                    }
-                    .toggleStyle(.button)
-                    .buttonStyle(.glassSegment)
-                    .disabled(selection == nil)
-                    .help(showsNotebook ? "Show the selected dataset" : "Show the analysis steps")
-                    Button("Import CSV", systemImage: "plus") { isImporting = true }
-                        .buttonStyle(.glassSegment)
-                        .help("Copy CSV files into this notebook")
-                }
-            }
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.commaSeparatedText], allowsMultipleSelection: true) { result in
             switch result {

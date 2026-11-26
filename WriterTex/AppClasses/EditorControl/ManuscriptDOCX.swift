@@ -10,7 +10,7 @@ import AppKit
                        citations: ManuscriptCitationSource?) -> (data: Data, missing: [String]) {
         var result = (Data(), [String]())
         NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
-            let style = MarkdownStyleSheet(theme: .print, manuscript: settings.style)
+            let style = MarkdownStyleSheet.export(settings.style)
             let (text, missing) = ManuscriptPDF.manuscriptText(source, baseURL: baseURL, style: style, settings: settings, citations: citations)
             var writer = Writer(text: text, baseURL: baseURL, settings: settings, title: title)
             result = (writer.package(), missing)
@@ -188,6 +188,9 @@ import AppKit
                 }
                 if left > 0 { indent = "<w:ind w:left=\"\(left)\" w:hanging=\"\(hanging)\"/>" }
             }
+            if range.length > 0, text.attribute(.attachment, at: range.location, effectiveRange: nil) != nil {
+                indent = #"<w:ind w:firstLine="0"/>"#
+            }
             let content = MarkdownRichText.contentRange(of: range, in: text)
             if let top = paragraphStyle.textLists.first, let list = lists[ObjectIdentifier(top)] {
                 let depth = paragraphStyle.textLists.count - 1
@@ -198,6 +201,17 @@ import AppKit
                 }
             } else if quotes > 1 || (quotes > 0 && heading != nil) {
                 indent = "<w:ind w:left=\"\(720 * quotes)\"/>"
+            }
+            if !inCell, settings.style.keepsEditorParagraphStyles,
+               range.length > 0, text.attribute(.manuscriptAlignment, at: range.location, effectiveRange: nil) != nil,
+               paragraphStyle.textBlocks.isEmpty, paragraphStyle.textLists.isEmpty {
+                let alignment = switch paragraphStyle.alignment {
+                case .center: "center"
+                case .right: "right"
+                case .justified: "both"
+                default: "left"
+                }
+                justification = "<w:jc w:val=\"\(alignment)\"/>"
             }
             if inCell {
                 spacing = #"<w:spacing w:before="0" w:after="0"/>"#
@@ -252,6 +266,12 @@ import AppKit
                 var properties = ""
                 if inline.contains(.code) { properties += #"<w:rStyle w:val="CodeChar"/>"# }
                 else if link != nil { properties += #"<w:rStyle w:val="Hyperlink"/>"# }
+                // The author's family, where the export keeps it; the styles carry the rest.
+                let inCodeBlock = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last is MarkdownCodeBlock
+                if !inline.contains(.code), !inCodeBlock, settings.style.keepsEditorFonts, let family = attributes[.manuscriptFont] as? String {
+                    let name = Self.escape(family)
+                    properties += "<w:rFonts w:ascii=\"\(name)\" w:hAnsi=\"\(name)\" w:cs=\"\(name)\" w:eastAsia=\"\(name)\"/>"
+                }
                 let format = CSLFormat(rawValue: attributes[.manuscriptFormat] as? UInt8 ?? 0)
                 if inline.contains(.strong) || bold { properties += "<w:b/>" }
                 if inline.contains(.emphasis) { properties += "<w:i/>" }
@@ -287,16 +307,9 @@ import AppKit
             return output
         }
 
-        /// An embedded picture: the figure's own file when Word reads its format,
-        /// otherwise the attachment's image drawn at three times its size.
+        /// Export the embedded pixels, even if the original file has moved or changed.
         mutating func picture(_ attachment: NSTextAttachment, span: String?) -> String {
             var data: Data?, fileExtension = "png"
-            if let span, span.hasPrefix("image:"),
-               let source = span.split(separator: "\u{1F}", maxSplits: 1).last.flatMap({ URL(string: String($0), relativeTo: baseURL) }),
-               source.isFileURL, ["png", "jpg", "jpeg", "gif"].contains(source.pathExtension.lowercased()) {
-                data = try? Data(contentsOf: source)
-                fileExtension = source.pathExtension.lowercased()
-            }
             var size = attachment.bounds.size
             if data == nil, let image = attachment.image, size.width > 0, size.height > 0,
                let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 3), pixelsHigh: Int(size.height * 3),
@@ -312,15 +325,18 @@ import AppKit
             }
             guard let data, size.width > 0, size.height > 0 else { return "" }
             let width = CGFloat(contentWidth) / 20
-            if size.width > width { size = CGSize(width: width, height: size.height * width / size.width) }
+            let height = paper.height - 2 * ManuscriptPDF.margin
+            let scale = min(1, width / size.width, height / size.height)
+            size = CGSize(width: size.width * scale, height: size.height * scale)
             pictures += 1
             let name = "image\(pictures).\(fileExtension)", id = "rIdImage\(pictures)"
             media.append((name, data))
             relationships.append((id, "image", "media/" + name, false))
+            let alt = span.flatMap { $0.hasPrefix("image:") ? String($0.dropFirst(6).split(separator: "\u{1F}", maxSplits: 1).first ?? "") : nil } ?? ""
             let cx = Int(size.width * 12700), cy = Int(size.height * 12700)
             return """
                 <w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="\(cx)" cy="\(cy)"/>\
-                <wp:docPr id="\(pictures)" name="Picture \(pictures)"/>\
+                <wp:docPr id="\(pictures)" name="Picture \(pictures)" descr="\(Self.escape(alt))"/>\
                 <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">\
                 <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">\
                 <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">\

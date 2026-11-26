@@ -9,9 +9,9 @@ enum DisplayMode: Int, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .system: "System"
-        case .light: "Light"
-        case .dark: "Dark"
+        case .system: String(localized: "System", comment: "Appearance: follow the system setting.")
+        case .light: String(localized: "Light", comment: "Appearance.")
+        case .dark: String(localized: "Dark", comment: "Appearance.")
         }
     }
 

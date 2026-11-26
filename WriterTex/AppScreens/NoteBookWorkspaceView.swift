@@ -23,6 +23,7 @@ struct NotebookWindow: View {
             if let model { NoteBookWorkspaceView(model: model, fileURL: fileURL) } else { Color.clear }
         }
         .onAppear { if model == nil { model = NotebookModel(file: file) } }
+        .containerBackground(AppTheme.shared.card, for: .window)
     }
 }
 
@@ -35,34 +36,69 @@ struct NoteBookWorkspaceView: View {
     @State private var showsNotebook = true
     @State private var showsInspector = false
     @Environment(\.undoManager) private var undoManager
+    @State private var isImporting = false
+    @State private var composing: AnalysisOperationKind?
+    @State private var mutating: DataMutation?
 
     var body: some View {
-        CanvasView(showsInspector: $showsInspector) {
-            VStack(spacing: 0) {
+        CanvasView(
+            showsInspector: $showsInspector) {
                 Group {
                     if showsNotebook || selectedDataset == nil {
-                        NotebookView(model: model, notebookURL: fileURL)
+                        NotebookView(
+                            model: model,
+                            notebookURL: fileURL
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     } else if let selectedDataset {
                         DatasetPane(model: model, name: selectedDataset, session: editorSession)
+                            .id(selectedDataset)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
-                PaneBar(edge: .bottom) {
-                    NotebookMissingCodesField(model: model)
-                    Spacer()
-                    if selectedDataset != nil {
-                        Text(editorSession.selectedCell)
-                    }
+            } sidebar: {
+                NotebookSidebar(
+                    model: model,
+                    selection: $selectedDataset,
+                    showsNotebook: $showsNotebook,
+                    isImporting: $isImporting
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .background(AppTheme.shared.sidePaneBackground)
+            } inspector: {
+                DatasetInspector(model: model, name: selectedDataset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .background(AppTheme.shared.sidePaneBackground)
+            } editorToolbar: {
+                NotebookAddStepMenu(
+                    model: model,
+                    onMutate: { mutating = $0
+                    },
+                    onPick: { composing = $0 },
+                    selection: $selectedDataset,
+                    showsNotebook: $showsNotebook,
+                    isImporting: $isImporting
+                )
+            } exportControl: {
+                if showsNotebook || selectedDataset == nil {
+                    NotebookActions(model: model, notebookURL: fileURL)
+                } else {
+                    TableDataMenu(session: editorSession)
+                }
+            } inspectorMenuContent: {
+                Button { showsInspector.toggle() } label: {
+                    Label(showsInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
                 }
             }
-        } sidebar: {
-            NotebookSidebar(model: model, selection: $selectedDataset, showsNotebook: $showsNotebook)
-        } inspector: {
-            DatasetInspector(model: model, name: selectedDataset)
-        }
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             model.undoManager = undoManager
         }
+        .sheet(item: $composing) { kind in
+            NotebookStepComposer(model: model, kind: kind) { step in
+                model.add(step)
+                composing = nil
+            }
+        }
+        .sheet(item: $mutating) { DataMutationSheet(model: model, kind: $0) }
     }
 }
 
@@ -71,44 +107,29 @@ private struct DatasetPane: View {
     let model: NotebookModel
     let name: String
     let session: EditorSession
-    @State private var table: Result<CSVTable, Error>?
+    @State private var dataset: Result<CSVDataset, Error>?
 
     var body: some View {
         Group {
-            switch table {
-                case .success(let table):
-                    CSVPreviewView(table: table, session: session,
-                                   columnTypes: model.columnTypes[name] ?? [:],
-                                   inferredTypes: model.inferredTypes[name] ?? [:],
+            switch dataset {
+                case .success(let dataset):
+                    CSVPreviewView(dataset: dataset, session: session,
                                    onTypeChange: { model.setColumnType($1, column: $0, in: name) },
-                                   rules: model.arrangements[name] ?? CSVArrangement.Rules(),
                                    onRulesChange: { model.setRules(column: $0, direction: $1, filter: $2, in: name) },
-                                   onRename: { model.renameColumn($0, to: $1, in: name) }) { model.updateDataset(name, to: $0) }
+                                   onRename: { model.renameColumn($0, to: $1, in: name) })
                 case .failure(let error):
                     ContentUnavailableView("Can’t Show This Table", systemImage: "tablecells",
                                            description: Text(error.localizedDescription))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 case nil:
                     ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Undo replaces the bytes under the grid, so it starts over from them.
-        .id(DatasetIdentity(name: name, revision: model.datasetRevision))
-        .task(id: DatasetIdentity(name: name, revision: model.datasetRevision)) {
-            do { table = .success(try await model.table(for: name)) } catch { table = .failure(error) }
+        .task(id: name) {
+            do { dataset = .success(try await model.dataset(for: name)) }
+            catch { dataset = .failure(error) }
         }
-        .paneBar(.top) {
-            PaneBar {
-                Text((name as NSString).deletingPathExtension).font(.headline).lineLimit(1)
-                Spacer()
-                TableDataMenu(session: session, style: .glassButton)
-            }
-        }
-    }
-
-    private struct DatasetIdentity: Hashable {
-        let name: String
-        let revision: Int
     }
 }
 
@@ -196,18 +217,29 @@ private struct DatasetInspector: View {
     @State private var table: CSVTable?
     @State private var deletion: DatasetDeletion?
     @State private var selectedColumnIndexes = Set<Int>()
+    @State private var filterVariables: String = ""
 
+    @ViewBuilder
+    private func customLabeledContent(_ label: String, value: String) -> some View {
+        HStack {
+            Text("\(label):")
+                .fontWeight(.bold)
+                .truncationMode(.tail)
+                .lineLimit(1)
+                .layoutPriority(2)
+            Spacer(minLength: 0)
+            Text(value)
+                .truncationMode(.tail)
+                .layoutPriority(0)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
 
     var body: some View {
         Group {
             if let name, let table {
                 List(selection: $selectedColumnIndexes) {
-                    Section("Dataframe") {
-                        LabeledContent("Dataset", value: name)
-                        LabeledContent("Rows", value: table.rows.count.formatted())
-                        LabeledContent("Columns", value: table.columns.count.formatted())
-                    }
-                    .scrollContentBackground(.hidden)
                     Section("Variables") {
                         ForEach(Array(table.columns.enumerated()), id: \.offset) { index, header in
                             VariableRow(model: model, dataset: name, column: index, header: header)
@@ -223,11 +255,35 @@ private struct DatasetInspector: View {
                                     .font(.system(size: 14))
                                 })
                         }
-                        .listRowSeparator(.visible, edges: .bottom)
-                        Button("Add Column", systemImage: "plus") { model.insertColumn(at: table.columns.count, in: name) }
                     }
                     .scrollContentBackground(.hidden)
                 }
+                .safeAreaBarOrInset(edge: .top, content: {
+                    VStack(spacing: 4) {
+                        VStack(spacing: 6) {
+                            customLabeledContent("Dataset", value: name)
+                            customLabeledContent("Rows", value: table.rows.count.formatted())
+                            customLabeledContent("Columns", value: table.columns.count.formatted())
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 6)
+                        Divider()
+                    }
+                })
+                .safeAreaBarOrInset(edge: .bottom, content: {
+                    HStack(alignment: .center, spacing: 6) {
+                        TextField("Search Variables...", text: $filterVariables)
+                            .textFieldStyle(.plain)
+                            .padding(.horizontal, 10)
+                            .focusEffectDisabled()
+                            .padding(.vertical, 4)
+                            .glassOrMaterial(in: .capsule)
+                        Button("Add Column", systemImage: "plus") { model.insertColumn(at: table.columns.count, in: name) }
+                            .buttonStyle(.glassButton)
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10)
+                })
                 // Right-clicking inside the selection hands over the whole selection;
                 // right-clicking elsewhere hands over just that row.
                 .contextMenu(forSelectionType: Int.self) { columns in
@@ -266,7 +322,7 @@ private struct VariableRow: View {
     var body: some View {
         let rules = model.arrangements[dataset] ?? CSVArrangement.Rules()
         HStack {
-            Text(header.isEmpty ? "Column \(column + 1)" : header)
+            Text(header.isEmpty ? String(localized: "Column \(column + 1)", comment: "An unnamed column, by position.") : header)
             Spacer()
             Button("Column Options",
                 systemImage: model.type(of: column, in: dataset)?.icon ?? "ellipsis"
@@ -274,7 +330,7 @@ private struct VariableRow: View {
                 isPresented = true
             }
                 .help(model.type(of: column, in: dataset).map {
-                    model.columnTypes[dataset]?[column] == nil ? "\($0.rawValue), read from the cells" : $0.rawValue
+                    model.columnTypes[dataset]?[column] == nil ? String(localized: "\($0.displayName), read from the cells", comment: "%@ is the variable type.") : $0.displayName
                 } ?? "Column Options")
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glassButton)

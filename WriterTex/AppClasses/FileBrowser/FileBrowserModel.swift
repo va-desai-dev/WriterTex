@@ -36,6 +36,20 @@ final class FileBrowserModel {
     private(set) var hasUnsavedChanges = false
     private(set) var saveError: String?
     private var savedRichData: Data?
+    /// The page color saved with the manuscript; empty is WriterTex's paper.
+    var pageColors: PageColors { formatting.pageColors }
+    /// The paragraph styles the manuscript redefined; empty is WriterTex's own.
+    var styles: DocumentStyles { formatting.styles }
+    /// What the manuscript saves about its look, apart from the text.
+    private struct Formatting: Equatable {
+        var pageColors = PageColors()
+        var styles = DocumentStyles()
+    }
+    private var formatting = Formatting()
+    private var savedFormatting = Formatting()
+    /// The formatting before a run of picker changes, so one drag undoes in one step.
+    private var formattingBeforeEdit: Formatting?
+    private var formattingUndoTask: Task<Void, Never>?
 
     func reportDocumentError(_ error: Error) { saveError = error.localizedDescription }
 
@@ -62,7 +76,7 @@ final class FileBrowserModel {
         do {
             if let data = try source.takeRichText() {
                 hosted.data = data
-                hasUnsavedChanges = data != savedRichData
+                hasUnsavedChanges = data != savedRichData || formatting != savedFormatting
             }
             return true
         } catch {
@@ -74,7 +88,7 @@ final class FileBrowserModel {
     /// Exports read the live rich text, or the opened document when no editor is attached.
     func manuscriptSnapshot() throws -> NSAttributedString {
         if let text = pendingMarkdown?.richTextSnapshot { return text }
-        let document = MarkdownRichText(baseURL: selectedFile?.deletingLastPathComponent(), style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+        let document = MarkdownRichText(baseURL: selectedFile?.deletingLastPathComponent(), style: MarkdownStyleSheet.editor(.screen))
         return try ManuscriptDocument.decode(richData, using: document)
     }
 
@@ -87,8 +101,64 @@ final class FileBrowserModel {
         selectedFile = url
         hosted = (hosted.revision + 1, data)
         savedRichData = data
+        formatting = Formatting(pageColors: ManuscriptDocument.pageColors(in: data) ?? PageColors(),
+                                styles: ManuscriptDocument.styles(in: data) ?? DocumentStyles())
+        savedFormatting = formatting
+        formattingBeforeEdit = nil
+        formattingUndoTask?.cancel()
         hasUnsavedChanges = false
         saveError = nil
+    }
+
+    /// Changes the page color. The color panel sends a change for every step
+    /// of a drag, so Undo is registered once the changes settle.
+    func setPageColors(_ colors: PageColors, undoManager: UndoManager?) {
+        var changed = formatting
+        changed.pageColors = colors
+        setFormatting(changed, undoManager: undoManager, coalescing: true)
+    }
+
+    /// Redefines the paragraph styles. Picker drags coalesce as page colors do;
+    /// Update Style registers at once, so it undoes with the text it cleared.
+    func setStyles(_ styles: DocumentStyles, undoManager: UndoManager?, coalescing: Bool = true) {
+        var changed = formatting
+        changed.styles = styles
+        setFormatting(changed, undoManager: undoManager, coalescing: coalescing)
+    }
+
+    private func setFormatting(_ changed: Formatting, undoManager: UndoManager?, coalescing: Bool) {
+        guard changed != formatting else { return }
+        let previous = formattingBeforeEdit ?? formatting
+        formatting = changed
+        markPendingMarkdownEdited()
+        formattingUndoTask?.cancel()
+        guard coalescing else {
+            formattingBeforeEdit = nil
+            registerFormattingUndo(restoring: previous, undoManager: undoManager)
+            return
+        }
+        formattingBeforeEdit = previous
+        formattingUndoTask = Task { [weak self, weak undoManager] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self, let previous = formattingBeforeEdit else { return }
+            formattingBeforeEdit = nil
+            registerFormattingUndo(restoring: previous, undoManager: undoManager)
+        }
+    }
+
+    private func restoreFormatting(_ restored: Formatting, undoManager: UndoManager?) {
+        let current = formatting
+        formatting = restored
+        markPendingMarkdownEdited()
+        registerFormattingUndo(restoring: current, undoManager: undoManager)
+    }
+
+    private func registerFormattingUndo(restoring restored: Formatting, undoManager: UndoManager?) {
+        undoManager?.registerUndo(withTarget: self) { $0.restoreFormatting(restored, undoManager: undoManager) }
+        let name = restored.styles != formatting.styles
+            ? String(localized: "Style Change", comment: "Undo action name.")
+            : String(localized: "Page Color", comment: "Undo action name.")
+        undoManager?.setActionName(name)
     }
 
     /// The same document after Save As, a move or a rename.
@@ -101,6 +171,7 @@ final class FileBrowserModel {
     func documentContents() throws -> Data {
         guard commitPendingMarkdown() else { throw CocoaError(.fileWriteUnknown) }
         savedRichData = richData
+        savedFormatting = formatting
         hasUnsavedChanges = false
         if richData.starts(with: Data("bplist".utf8)) { return richData }
         // A new or older plain-RTF manuscript is written in the current format.

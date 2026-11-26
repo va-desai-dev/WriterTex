@@ -1,11 +1,10 @@
 import SwiftUI
+import Charts
 
 /// The notebook pane. Presentation only: it builds `AnalysisStep` values and
 /// renders `AnalysisResult` values, and never computes a statistic itself.
 struct NotebookView: View {
     @Bindable var model: NotebookModel
-    @State private var composing: AnalysisOperationKind?
-    @State private var mutating: DataMutation?
     /// Where the notebook is saved; its R script reads the datasets there.
     var notebookURL: URL?
 
@@ -28,22 +27,6 @@ struct NotebookView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .paneBar(.top) {
-            PaneBar {
-                NotebookTitle(model: model)
-                Spacer()
-                NotebookAddStepMenu(model: model, onMutate: { mutating = $0 }) { composing = $0 }
-                NotebookActions(model: model, notebookURL: notebookURL)
-            }
-        }
-        .sheet(item: $composing) { kind in
-            NotebookStepComposer(model: model, kind: kind) { step in
-                model.add(step)
-                composing = nil
-            }
-        }
-        .sheet(item: $mutating) { DataMutationSheet(model: model, kind: $0) }
         .alert("Notebook", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
         )) {
@@ -68,41 +51,131 @@ struct NotebookTitle: View {
 
 /// Every operation, grouped by family. Picking one hands its kind to whoever
 /// presents the composer.
-struct NotebookAddStepMenu: View {
+struct NotebookAddStepMenu: CustomizableToolbarContent {
     let model: NotebookModel
     let onMutate: (DataMutation) -> Void
     let onPick: (AnalysisOperationKind) -> Void
+    @Binding var selection: String?
+    @Binding var showsNotebook: Bool
+    @Binding var isImporting: Bool
+    @State private var showPopover = false
+    /// One family's operations as their own menu, so each family can sit in
+    /// its own toolbar item.
+    private func familyMenu(_ family: AnalysisOperationKind.Family) -> some View {
+        Menu {
+            ForEach(family.kinds) { kind in
+                Button(kind.title) { onPick(kind) }
+            }
+        } label: {
+            Label(family.displayName, systemImage: family.systemImage)
+        }
+        .disabled(model.availableDatasets.isEmpty)
+    }
 
-    var body: some View {
-        DynamicLiquidGlassStrip {
+    private var corrTests: [AnalysisOperationKind.Family] {
+        [.regression, .correlate]
+    }
+    private var compMeans: [AnalysisOperationKind.Family] {
+        [.compareMeans, .categorical]
+    }
+
+    private func combineMenu(_ families: [AnalysisOperationKind.Family], title: String, symbol: String) -> some View {
+        Menu {
+            ForEach(families, id: \.self) { family in
+                ForEach(family.kinds) { kind in
+                    Button(kind.title) { onPick(kind) }
+                }
+            }
+        } label: {
+            Label(title, systemImage: symbol)
+        }
+        .disabled(model.availableDatasets.isEmpty)
+    }
+
+    enum AnalysisWorkspaceModes: String, CaseIterable, Identifiable, Hashable, Sendable {
+        case analysis = "Analyses"
+        case dataset = "Dataset"
+        var icon: String {
+            switch self {
+                case .analysis: "graph.2d"
+                case .dataset: "tablecells"
+            }
+        }
+        var id: String { self.rawValue }
+    }
+
+
+
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: "nav-content", placement: .navigation) {
+            Toggle(isOn: $showsNotebook) {
+                Label(showsNotebook ? "Analyses" : "Dataset",
+                      systemImage: showsNotebook ? "graph.2d" : "tablecells.fill.badge.ellipsis")
+            }
+            .toggleStyle(.button)
+            .disabled(selection == nil)
+            .help(showsNotebook ? "Show the selected dataset" : "Show the analysis steps")
+        }
+
+        ToolbarItem(id: "missing-data-field", placement: .principal) {
+            Button {
+                showPopover.toggle()
+            } label: {
+                Label {
+                    Text("Missing Fields")
+                } icon: {
+                    HStack(alignment: .center, spacing: 4) {
+                        Image(systemName: "questionmark.circle.dashed")
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 6))
+                            .fontWeight(.black)
+                    }
+                }
+            }
+            .popover(isPresented: $showPopover) {
+                VStack {
+                    NotebookMissingCodesField(model: model)
+                }
+                .padding()
+            }
+            .presentationCompactAdaptation(.popover,)
+        }
+        ToolbarItem(id: "transform-item", placement: .principal) {
+            Menu {
+                ForEach(DataMutation.allCases) { mutation in
+                    Button(mutation.displayName + "…") { onMutate(mutation) }
+                }
+            } label: {
+                Label("Compute", systemImage: "function")
+            }
+            .disabled(model.availableDatasets.isEmpty)
+        }
+        ToolbarItem(id: "descriptive-analyses", placement: .principal) {
+            familyMenu(.describe)
+        }
+        ToolbarItem(id: "categorical-analysis", placement: .principal) {
+            combineMenu(compMeans, title: "Compare", symbol: "chart.pie")
+        }
+        ToolbarItem(id: "linear-analyses", placement: .principal) {
+            combineMenu(corrTests, title: "Correlate", symbol: "chart.dots.scatter")
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.flexible, placement: .principal)
+        }
+        ToolbarItem(id: "run-item") {
             Button { Task { await model.runAll() } } label: {
                 Label("Run All", systemImage: "play.fill")
             }
-            .buttonStyle(.glassSegment)
-            .disabled(model.steps.isEmpty || !model.runningSteps.isEmpty)
+            .disabled(!model.steps.contains { model.canRun($0) } || !model.runningSteps.isEmpty)
             .help(model.steps.isEmpty
                   ? "Add a step to run"
-                  : "Recompute every step against its table")
-            Menu {
-                Section("Transform") {
-                    ForEach(DataMutation.allCases) { mutation in
-                        Button(mutation.rawValue + "…") { onMutate(mutation) }
-                    }
-                }
-                ForEach(AnalysisOperationKind.Family.allCases) { family in
-                    Section(family.rawValue) {
-                        ForEach(AnalysisOperationKind.allCases.filter { $0.family == family }) { kind in
-                            Button(kind.title) { onPick(kind) }
-                        }
-                    }
-                }
-            } label: {
-                Label("Add New", systemImage: "plus")
+                  : "Run every step that hasn’t run yet")
+        }
+        ToolbarItem(id: "import-item") {
+            Button { isImporting = true } label: {
+                Label("Import CSV", image: "table.fill.plus")
             }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.glassSegment)
-            .disabled(model.availableDatasets.isEmpty)
+            .help("Copy CSV files into this notebook")
         }
     }
 }
@@ -114,28 +187,22 @@ struct NotebookActions: View {
     let notebookURL: URL?
 
     var body: some View {
-        DynamicLiquidGlassStrip {
-            Menu {
-                Button("Export to New Manuscript…") { exportManuscript() }
-                Button("Export as Markdown Report…") { export(model.report, as: "Results.md") }
-            } label: {
-                Label("Export Results", systemImage: "square.and.arrow.up")
-            }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.glassSegment)
-            .disabled(model.results.isEmpty)
-            .help(model.results.isEmpty ? "Run a step to have results to export" : "Save these results as a manuscript or a Markdown report")
-            Button {
-                do { export(try model.rScript(notebookURL: notebookURL), as: "Analysis.R") }
-                catch { model.errorMessage = error.localizedDescription }
-            } label: {
-                Label("Export R Script", systemImage: "chevron.left.forwardslash.chevron.right")
-            }
-            .buttonStyle(.glassSegment)
-            .disabled(model.steps.isEmpty)
-            .help("Save the steps as an R script that reads this notebook’s datasets")
+        Menu {
+            Button("Export to New Manuscript…") { exportManuscript() }
+            Button("Export as Markdown Report…") { export(model.report, as: "Results.md") }
+        } label: {
+            Label("Export Results", systemImage: "square.and.arrow.up")
         }
+        .disabled(model.results.isEmpty)
+        .help(model.results.isEmpty ? "Run a step to have results to export" : "Save these results as a manuscript or a Markdown report")
+        Button {
+            do { export(try model.rScript(notebookURL: notebookURL), as: "Analysis.R") }
+            catch { model.errorMessage = error.localizedDescription }
+        } label: {
+            Label("Export R Script", systemImage: "chevron.left.forwardslash.chevron.right")
+        }
+        .disabled(model.steps.isEmpty)
+        .help("Save the steps as an R script that reads this notebook’s datasets")
     }
 
     /// Saves the results as a `.wrtx` and opens it in its own manuscript window.
@@ -187,6 +254,31 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
         case categorical = "Categorical"
 
         var id: String { self.rawValue }
+
+        var displayName: String {
+            switch self {
+                case .describe: String(localized: "Descriptives", comment: "Analysis menu section.")
+                case .compareMeans: String(localized: "Compare Means", comment: "Analysis menu section.")
+                case .correlate: String(localized: "Correlate", comment: "Analysis menu section.")
+                case .regression: String(localized: "Regression", comment: "Analysis menu section.")
+                case .categorical: String(localized: "Categorical", comment: "Analysis menu section.")
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+                case .describe: "chart.bar.xaxis"
+                case .compareMeans: "arrow.left.arrow.right"
+                case .correlate: "chart.dots.scatter"
+                case .regression: "chart.line.uptrend.xyaxis"
+                case .categorical: "tablecells"
+            }
+        }
+
+        /// The operations in this family, in menu order.
+        var kinds: [AnalysisOperationKind] {
+            AnalysisOperationKind.allCases.filter { $0.family == self }
+        }
     }
 
     var family: Family {
@@ -201,17 +293,17 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-            case .describe: "Descriptive Statistics…"
-            case .frequency: "Frequency Table…"
-            case .crossTabulation: "Cross-Tabulation…"
-            case .oneSampleT: "One-Sample T Test…"
-            case .independentT: "Independent-Samples T Test…"
-            case .pairedT: "Paired-Samples T Test…"
-            case .oneWayANOVA: "One-Way ANOVA…"
-            case .twoWayANOVA: "Two-Way ANOVA…"
-            case .correlation: "Correlation Matrix…"
-            case .linearRegression: "Linear Regression…"
-            case .chiSquareIndependence: "Chi-Square Test of Independence…"
+            case .describe: String(localized: "Descriptive Statistics…")
+            case .frequency: String(localized: "Frequency Table…")
+            case .crossTabulation: String(localized: "Cross-Tabulation…")
+            case .oneSampleT: String(localized: "One-Sample T Test…")
+            case .independentT: String(localized: "Independent-Samples T Test…")
+            case .pairedT: String(localized: "Paired-Samples T Test…")
+            case .oneWayANOVA: String(localized: "One-Way ANOVA…")
+            case .twoWayANOVA: String(localized: "Two-Way ANOVA…")
+            case .correlation: String(localized: "Correlation Matrix…")
+            case .linearRegression: String(localized: "Linear Regression…")
+            case .chiSquareIndependence: String(localized: "Chi-Square Test of Independence…")
         }
     }
 
@@ -250,6 +342,13 @@ private struct NotebookStepCard: View {
                 Spacer()
                 if model.runningSteps.contains(step.id) {
                     ProgressView().controlSize(.small)
+                } else if model.outputs[step.id] != nil {
+                    Button("Run Again as New Step", systemImage: "arrow.trianglehead.counterclockwise") {
+                        model.runAgainAsNewStep(step)
+                    }
+                    .buttonStyle(.glassButton)
+                    .labelStyle(.iconOnly)
+                    .help("A step runs once. This adds a copy at the end and runs it on the data as it is now.")
                 } else {
                     Button("Run", systemImage: "play.fill") { Task { await model.run(step) } }
                         .buttonStyle(.glassButton)
@@ -284,19 +383,26 @@ private struct NotebookStepCard: View {
                 }
                 .buttonStyle(.glassButton)
                 .labelStyle(.iconOnly)
+                .help(model.outputs[step.id] == nil ? "Remove this step" : "Remove this step and its output")
             }
-            if let failure = model.failures[step.id] {
-                Label(failure, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(Color.orange)
-                    .font(.callout)
-            } else if let result = model.results[step.id] {
-                self.summary(result.input)
+            if let output = model.outputs[step.id] {
+                let result = output.result
+                self.summary(output)
+                ForEach(model.staleness(of: output), id: \.self) { reason in
+                    Label(reason, systemImage: "clock.badge.exclamationmark")
+                        .font(.callout)
+                        .foregroundStyle(Color.orange)
+                }
                 ForEach(result.notes, id: \.self) { note in
                     Text(note).font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(result.tables) { table in
                     AnalysisTableView(table: table)
                 }
+            } else if let failure = model.failures[step.id] {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color.orange)
+                    .font(.callout)
             } else {
                 Text("Not run yet.").font(.callout).foregroundStyle(.secondary)
             }
@@ -307,8 +413,9 @@ private struct NotebookStepCard: View {
 
     /// What the numbers were computed from, so a result stays readable after the
     /// table underneath it has moved on.
-    private func summary(_ input: AnalysisInputSummary) -> some View {
-        Text("\(input.datasetLabel) · \(input.scope.label) · \(input.rowCount) rows · \(step.missing.rawValue) · data \(input.fingerprint) read at \(input.capturedAt.formatted(date: .omitted, time: .standard))")
+    private func summary(_ output: AnalysisOutput) -> some View {
+        let input = output.result.input
+        return Text("\(input.datasetLabel) · \(input.scope.label) · \(input.rowCount) rows · \(output.step.missing.displayName) · data \(input.fingerprint) · ran \(input.capturedAt.formatted(date: .abbreviated, time: .standard))", comment: "Output summary: dataset · scope · row count · missing policy · data fingerprint · date and time the step ran.")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -406,7 +513,7 @@ struct NotebookDatasetMenu: View {
             .labelsHidden()
         } label: {
             HStack(spacing: 4) {
-                Text(dataset.isEmpty ? "Select Table" : dataset)
+                Text(dataset.isEmpty ? String(localized: "Select Table", comment: "Dataset menu label before a table is chosen.") : dataset)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8))
                     .foregroundStyle(Color.secondary)
@@ -574,12 +681,12 @@ struct NotebookStepComposer: View {
     /// The step's settings, each only where it applies.
     @ViewBuilder private var options: some View {
         Picker("Missing", selection: $missing) {
-            ForEach(MissingPolicy.allCases) { Text($0.rawValue).tag($0) }
+            ForEach(MissingPolicy.allCases) { Text($0.displayName).tag($0) }
         }
         Spacer()
         if kind == .independentT {
             Picker("Variances", selection: $variance) {
-                ForEach(VarianceAssumption.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(VarianceAssumption.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented)
             .help("Welch does not assume the groups share a variance and is the safer default. Levene's test is reported either way.")
@@ -591,12 +698,12 @@ struct NotebookStepComposer: View {
         }
         if kind == .correlation {
             Picker("Method", selection: $method) {
-                ForEach(CorrelationMethod.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(CorrelationMethod.allCases) { Text($0.displayName).tag($0) }
             }
             .labelsHidden()
             .pickerStyle(.segmented)
             Picker("Adjust p", selection: $adjustment) {
-                ForEach(PValueAdjustment.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(PValueAdjustment.allCases) { Text($0.displayName).tag($0) }
             }
             .help("Every pair of variables is a separate test. Holm controls the family-wise error rate; Benjamini–Hochberg controls the false discovery rate.")
         }
@@ -732,10 +839,10 @@ struct NotebookStepComposer: View {
 
     private func capacity(_ role: StepRole) -> String {
         switch (role.count.lowerBound, role.isOpen) {
-        case (_, false) where role.count.lowerBound == role.count.upperBound:
-            role.count.lowerBound == 1 ? "One variable" : "\(role.count.lowerBound) variables"
-        case (let fewest, true): fewest <= 1 ? "Any number" : "At least \(fewest)"
-        case (let fewest, false): "\(fewest)–\(role.count.upperBound) variables"
+            case (_, false) where role.count.lowerBound == role.count.upperBound:
+                role.count.lowerBound == 1 ? "One variable" : "\(role.count.lowerBound) variables"
+            case (let fewest, true): fewest <= 1 ? "Any number" : "At least \(fewest)"
+            case (let fewest, false): "\(fewest)–\(role.count.upperBound) variables"
         }
     }
 
@@ -837,18 +944,18 @@ struct NotebookStepComposer: View {
             case .crossTabulation: .crossTabulation(rows: one(0), columns: one(1))
             case .chiSquareIndependence: .chiSquareIndependence(rows: one(0), columns: one(1))
             case .oneSampleT:
-                .oneSampleT(column: one(0), testValue: Double(testValue.trimmingCharacters(in: .whitespaces)) ?? 0)
+                    .oneSampleT(column: one(0), testValue: Double(testValue.trimmingCharacters(in: .whitespaces)) ?? 0)
             case .independentT: .independentT(outcome: one(0), group: one(1), variance: variance)
             case .pairedT: .pairedT(first: one(0), second: one(1))
             case .oneWayANOVA: .oneWayANOVA(outcome: one(0), factor: one(1))
             case .twoWayANOVA: .factorialANOVA(outcome: one(0), factors: read[1])
             case .linearRegression:
-                .linearRegression(outcome: one(0), predictors: assignment.columns[1].map { index in
-                    RegressionPredictor(
-                        column: self.reference(index),
-                        isCategorical: categorical.contains(index),
-                        referenceLevel: categorical.contains(index) ? baselines[index] : nil)
-                })
+                    .linearRegression(outcome: one(0), predictors: assignment.columns[1].map { index in
+                        RegressionPredictor(
+                            column: self.reference(index),
+                            isCategorical: categorical.contains(index),
+                            referenceLevel: categorical.contains(index) ? baselines[index] : nil)
+                    })
         }
         return AnalysisStep(dataset: dataset, scope: .allRows,
                             missing: missing, adjustment: adjustment, operation: operation)

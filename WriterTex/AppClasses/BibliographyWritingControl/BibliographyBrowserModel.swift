@@ -9,17 +9,19 @@ final class BibliographyBrowserModel {
     var search = ""
     var selection = Set<String>()
     var pendingRemoval = Set<String>()
+    /// The keys the manuscript cites, when the list shows only those; nil shows every entry.
+    var citedKeys: Set<String>?
 
     enum Column: Int, CaseIterable {
         case authors, year, title, venue, key
 
         var title: String {
             switch self {
-            case .authors: "Author(s)"
-            case .year: "Year"
-            case .title: "Title"
-            case .venue: "Journal/Publisher"
-            case .key: "Key"
+            case .authors: String(localized: "Author(s)", comment: "Bibliography column header.")
+            case .year: String(localized: "Year", comment: "Bibliography column header.")
+            case .title: String(localized: "Title", comment: "Bibliography column header.")
+            case .venue: String(localized: "Journal/Publisher", comment: "Bibliography column header.")
+            case .key: String(localized: "Key", comment: "Bibliography column header: the citation key.")
             }
         }
     }
@@ -66,8 +68,9 @@ final class BibliographyBrowserModel {
 
     func entries(in library: BibLibrary) -> [BibEntry] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return library.entries }
-        return library.entries.filter { entry in
+        let entries = citedKeys.map { keys in library.entries.filter { keys.contains($0.key) } } ?? library.entries
+        guard !query.isEmpty else { return entries }
+        return entries.filter { entry in
             let citation = entry.citation
             return ([entry.key, citation.title, citation.containerTitle ?? ""]
                     + citation.authors.map(\.display) + citation.editors.map(\.display))
@@ -103,6 +106,7 @@ final class BibliographyBrowserModel {
 
     func reset() {
         search = ""
+        citedKeys = nil
         selection.removeAll()
         pendingRemoval.removeAll()
     }

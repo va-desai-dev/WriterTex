@@ -17,10 +17,11 @@ struct FindFocusIntegrationChecks {
     @MainActor static func run() async throws {
         let original = String(repeating: "Barnes cited Barrett. Barrett cited Barton.\n", count: 1_000)
         let model = FileBrowserModel()
-        let body = MarkdownStyleSheet(theme: .screen, manuscript: .screen).bodyAttributes
+        let body = MarkdownStyleSheet.editor(.screen).bodyAttributes
         model.openFixture(NSAttributedString(string: original, attributes: body), at: URL(fileURLWithPath: "/tmp/find-focus.wrtx"))
         let session = EditorSession()
         let host = NSHostingView(rootView: WorkspacePane(model: model, session: session)
+            .safeAreaInset(edge: .top) { EditorFindBar(session: session) }
             .frame(width: 950, height: 550))
         // A separate native field also checks replace-and-find's responder
         // contract independently of SwiftUI's focus restoration.

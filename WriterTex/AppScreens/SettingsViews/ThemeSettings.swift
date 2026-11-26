@@ -23,12 +23,12 @@ enum EditorThemeSlot: CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .text: "Text"
-        case .background: "Background"
-        case .accentColor: "Accent"
-        case .secondaryForeground: "Muted Labels"
-        case .diffAdded: "Confirmation Labels"
-        case .diffRemoved: "Destructive Labels"
+        case .text: String(localized: "Text", comment: "Theme color slot.")
+        case .background: String(localized: "Background", comment: "Theme color slot.")
+        case .accentColor: String(localized: "Accent", comment: "Theme color slot.")
+        case .secondaryForeground: String(localized: "Muted Labels", comment: "Theme color slot.")
+        case .diffAdded: String(localized: "Confirmation Labels", comment: "Theme color slot.")
+        case .diffRemoved: String(localized: "Destructive Labels", comment: "Theme color slot.")
         }
     }
 

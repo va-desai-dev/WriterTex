@@ -5,6 +5,13 @@ enum DataMutation: String, Identifiable, CaseIterable {
     case compute = "Compute Variable"
     case recode = "Recode Variable"
     var id: String { self.rawValue }
+
+    var displayName: String {
+        switch self {
+        case .compute: String(localized: "Compute Variable")
+        case .recode: String(localized: "Recode Variable")
+        }
+    }
 }
 
 /// Compute or Recode, against one of the notebook's datasets. The variables are
@@ -69,7 +76,7 @@ struct DataMutationSheet: View {
         }
         .paneBar(.top) {
             PaneBar {
-                Text(kind.rawValue).font(.title3).bold()
+                Text(kind.displayName).font(.title3).bold()
                 Spacer()
                 NotebookDatasetMenu(model: model, dataset: $dataset)
             }
@@ -201,9 +208,28 @@ private struct RecodeDraft: Identifiable {
     enum Match: String, CaseIterable {
         case value = "Value", range = "Range", lowest = "Lowest through", highest = "Through highest"
         case missing = "Missing", other = "All other values"
+
+        var displayName: String {
+            switch self {
+            case .value: String(localized: "Value", comment: "Recode rule: match one old value.")
+            case .range: String(localized: "Range", comment: "Recode rule: match a numeric range.")
+            case .lowest: String(localized: "Lowest through", comment: "Recode rule: from the lowest value up to a bound.")
+            case .highest: String(localized: "Through highest", comment: "Recode rule: from a bound up to the highest value.")
+            case .missing: String(localized: "Missing", comment: "Recode rule: match missing values.")
+            case .other: String(localized: "All other values", comment: "Recode rule: everything not matched above.")
+            }
+        }
     }
     enum Output: String, CaseIterable {
         case value = "Value", blank = "Blank", copy = "Copy old value"
+
+        var displayName: String {
+            switch self {
+            case .value: String(localized: "Value", comment: "Recode rule: match one old value.")
+            case .blank: String(localized: "Blank", comment: "Recode output: leave the cell empty.")
+            case .copy: String(localized: "Copy old value", comment: "Recode output.")
+            }
+        }
     }
 
     let id = UUID()
@@ -239,7 +265,7 @@ private struct RecodeRuleRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Picker("Old", selection: $rule.match) {
-                ForEach(RecodeDraft.Match.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(RecodeDraft.Match.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .labelsHidden()
             .fixedSize()
@@ -253,7 +279,7 @@ private struct RecodeRuleRow: View {
             }
             Image(systemName: "arrow.right").foregroundStyle(.secondary)
             Picker("New", selection: $rule.output) {
-                ForEach(RecodeDraft.Output.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(RecodeDraft.Output.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .labelsHidden()
             .fixedSize()

@@ -37,8 +37,8 @@ struct ManuscriptExportSheet: View {
     }
 
     var linespacinglabel: String {
-        if settings.style.lineSpacing == CGFloat(1) { return "Single" }
-        if settings.style.lineSpacing == CGFloat(2) { return "Double" }
+        if settings.style.lineSpacing == CGFloat(1) { return String(localized: "Single", comment: "Line spacing.") }
+        if settings.style.lineSpacing == CGFloat(2) { return String(localized: "Double", comment: "Line spacing.") }
         else {
             return settings.style.lineSpacing.formatted()
         }
@@ -57,7 +57,7 @@ struct ManuscriptExportSheet: View {
                         }
                     } label: {
                         HStack {
-                            Text(ManuscriptManual.matching(settings)?.title ?? "Custom")
+                            Text(ManuscriptManual.matching(settings)?.title ?? String(localized: "Custom", comment: "No publication manual matches the current settings."))
                                 .font(.headline)
                             Spacer()
                             Image(systemName: "chevron.down")
@@ -94,7 +94,7 @@ struct ManuscriptExportSheet: View {
                         .labelsHidden()
                     } label: {
                         HStack {
-                            Text(settings.style.fontFamily ?? "System")
+                            Text(settings.style.fontFamily ?? String(localized: "System", comment: "The system font."))
                                 .font(.headline)
                             Spacer()
                             Image(systemName: "chevron.down")
@@ -107,6 +107,19 @@ struct ManuscriptExportSheet: View {
                     .menuStyle(.button)
                     .buttonStyle(.glassTitleButton)
                 }
+                // Off in every manual, so choosing one sets the type it requires.
+                HStack {
+                    Text("Keep Editor Fonts")
+                        .font(.system(size: 14))
+                    Spacer()
+                    Toggle("Keep Editor Fonts", isOn: $settings.style.keepsEditorFonts)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .help("Text you set in a font while writing keeps it; the rest uses the font above.")
+                Toggle("Keep Editor Paragraph Styles", isOn: $settings.style.keepsEditorParagraphStyles)
+                    .help("Keep paragraph alignment chosen while writing. Applying a publication manual resets this override.")
                 linespacingPicker
                 ForEach(0...6, id: \.self) { level in
                     LevelRow(title: level == 0 ? "P" : "H\(level)", level: binding(for: level))
@@ -148,7 +161,7 @@ struct ManuscriptExportSheet: View {
                             ForEach(styles.styles){style in Text(style.title).tag(style.id)}}.pickerStyle(.inline).labelsHidden()}
                         label:{
                         HStack{
-                            Text(styles.styles.first { $0.id == settings.citationStyle }?.title ?? "Import or Download CSL Style");Spacer();Image(
+                            Text(styles.styles.first { $0.id == settings.citationStyle }?.title ?? String(localized: "Import or Download CSL Style", comment: "Citation format menu label when no style is chosen."));Spacer();Image(
                                 systemName: "chevron.down"
                             )
                             .font(.system(size: 8))
@@ -249,7 +262,6 @@ struct ManuscriptExportSheet: View {
                 if isBusy { ProgressView().controlSize(.small) }
             }
         }
-        .background(AppTheme.shared.windowBackground)
         .foregroundStyle(Color.foreground)
         .sheet(isPresented: $showsStyles) {
             CitationStyleBrowser(library: styles, selection: $settings.citationStyle)

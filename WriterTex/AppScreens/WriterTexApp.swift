@@ -21,7 +21,8 @@ public struct AppVersion {
 @main
 struct WriterTexApp: App {
     @State private var citeTex = CiteTexTargets.shared
-    
+    @Environment(\.openWindow) private var openWindow
+
     static let welcomeID = "welcome"
 
     init() {
@@ -37,35 +38,43 @@ struct WriterTexApp: App {
         .windowResizability(.contentSize)
         .defaultPosition(.center)
         .restorationBehavior(.disabled)
-        .defaultLaunchBehavior(.presented)
         .commands {
             CommandGroup(replacing: .newItem) { NewDocumentCommands() }
             TextEditingCommands()
             ManuscriptCommands()
+            // View ▸ Show/Hide Sidebar (⌃⌘S) and Inspector (⌃⌘I), handled
+            // natively by NavigationSplitView and `.inspector`.
+            SidebarCommands()
+            SidebarTabCommands()
+            InspectorCommands()
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    openWindow(id: "settings")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
         DocumentGroup(newDocument: { ManuscriptFile() }) { file in
             ManuscriptWindow(file: file.document, fileURL: file.fileURL)
                 .tint(Color.accentColor)
-                .foregroundStyle(Color.foreground)
         }
-        .defaultSize(width: 1100, height: 720)
-        .defaultLaunchBehavior(.suppressed)
+        .defaultSize(width: 1200, height: 720)
         DocumentGroup(newDocument: { NotebookFile() }) { file in
             NotebookWindow(file: file.document, fileURL: file.fileURL)
                 .tint(Color.accentColor)
-                .foregroundStyle(Color.foreground)
         }
-        .defaultSize(width: 1100, height: 720)
-        .defaultLaunchBehavior(.suppressed)
+        .defaultSize(width: 1200, height: 720)
         MenuBarExtra("CiteTex", systemImage: "safari", isInserted: .constant(!citeTex.targets.isEmpty)) {
             CiteTexMenu(targets: citeTex)
         }
-        Settings {
+        Window("WriterTex Settings", id: "settings") {
             IDESettingsView()
-                .background(AppTheme.shared.windowBackground)
-                .toolbar(removing: .title)
+                .background(AppTheme.shared.gradientCard)
                 .tint(Color.accentColor)
         }
+        .persistentSystemOverlays(.hidden)
+        .restorationBehavior(.disabled)
+        .windowResizability(.contentSize)
         // Standard titlebar on purpose: `.hiddenTitleBar` makes the content view
         // full-size, which slides the panes' NSScrollViews under the titlebar and
         // AppKit then draws its hard scroll-edge pocket over them — something
@@ -120,12 +129,14 @@ private struct NewDocumentCommands: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("New Manuscript") { AppModes.files.makeNew(with: newDocument) }
+        Button(LocalizedStringResource(stringLiteral: "New Manuscript")) {
+            AppModes.files.makeNew(with: newDocument)
+        }
             .keyboardShortcut("n", modifiers: .command)
-        Button("New Analysis Notebook") { AppModes.notebook.makeNew(with: newDocument) }
+        Button(LocalizedStringResource(stringLiteral:"New Analysis Notebook")) { AppModes.notebook.makeNew(with: newDocument) }
             .keyboardShortcut("n", modifiers: [.command, .option])
         Divider()
-        Button("Welcome to WriterTex") { openWindow(id: WriterTexApp.welcomeID) }
+        Button(LocalizedStringResource(stringLiteral:"Welcome to WriterTex")) { openWindow(id: WriterTexApp.welcomeID) }
             .keyboardShortcut("0", modifiers: [.command, .shift])
     }
 }

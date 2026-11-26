@@ -17,11 +17,11 @@ final class CrossrefSearchModel {
 
         var title: String {
             switch self {
-            case .allTime: "All Time"
-            case .sinceYear: "Since \(CrossrefSearchModel.currentYear)"
-            case .since4Years: "Since \(CrossrefSearchModel.currentYear - 4)"
-            case .since8Years: "Since \(CrossrefSearchModel.currentYear - 8)"
-            case .custom: "Custom Range"
+            case .allTime: String(localized: "All Time")
+            case .sinceYear: String(localized: "Since \(String(CrossrefSearchModel.currentYear))", comment: "%@ is a year.")
+            case .since4Years: String(localized: "Since \(String(CrossrefSearchModel.currentYear - 4))", comment: "%@ is a year.")
+            case .since8Years: String(localized: "Since \(String(CrossrefSearchModel.currentYear - 8))", comment: "%@ is a year.")
+            case .custom: String(localized: "Custom Range")
             }
         }
     }

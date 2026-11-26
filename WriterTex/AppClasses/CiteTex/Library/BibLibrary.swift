@@ -29,6 +29,7 @@ final class BibLibrary: ObservableObject {
     @Published private(set) var isCaptureTarget = false
     @Published var lastMessage: String?
 
+
     /// When true, captures land in the .bib the moment they arrive. When
     /// false, the browser shows a banner and waits for `acceptCaptures()`.
     var autoAcceptCaptures: Bool

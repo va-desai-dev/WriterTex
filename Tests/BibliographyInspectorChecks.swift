@@ -65,7 +65,7 @@ struct BibliographyInspectorChecks {
         }
         let table = tables(in: canvas).first!
         func cell(_ row: Int, _ column: Int) -> String {
-            (table.view(atColumn: column, row: row, makeIfNecessary: true) as? NSTextField)?.stringValue ?? ""
+            (table.view(atColumn: column, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? ""
         }
         precondition(table.numberOfRows == 3 && table.numberOfColumns == 5, "The canvas lists every entry")
         precondition(table.tableColumns.allSatisfy { $0.resizingMask.contains(.userResizingMask) }, "Columns resize")

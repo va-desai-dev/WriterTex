@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct CSVIntegrationChecks {
     @MainActor static func main() async throws {
+        setbuf(stdout, nil)
         NSApplication.shared.setActivationPolicy(.accessory)
         AppDefaults.register()
         let original = CSVTable(columns: ["Name", "Notes"], rows: [
@@ -17,10 +18,9 @@ struct CSVIntegrationChecks {
 
         let session = EditorSession()
         var published: CSVTable?
-        let host = NSHostingView(rootView: CSVPreviewView(
-            table: CSVTable(columns: ["Name", "Value"], rows: [["old", "1"], ["next", "2"]]),
-            session: session
-        ) { published = $0 }.frame(width: 800, height: 400))
+        let dataset = CSVDataset(CSVTable(columns: ["Name", "Value"], rows: [["old", "1"], ["next", "2"]]))
+        dataset.onEdit = { published = $0 }
+        let host = NSHostingView(rootView: CSVPreviewView(dataset: dataset, session: session).frame(width: 800, height: 400))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -29,49 +29,119 @@ struct CSVIntegrationChecks {
         defer { window.close() }
         for _ in 0..<20 {
             host.layoutSubtreeIfNeeded()
-            if session.csvGrid != nil { break }
+            if nativeTable(in: host) != nil { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        guard let grid = session.csvGrid else { fatalError("Grid did not mount") }
-        doubleClick(grid, window: window, row: 0, col: 0)
+        guard let grid = nativeTable(in: host) else { fatalError("Grid did not mount") }
+        window.makeFirstResponder(grid)
+        NSApplication.shared.activate()
+        session.commitCSVEdit?()
+        grid.editColumn(0, row: 0, with: nil, select: true)
         try await Task.sleep(for: .milliseconds(50))
-        guard let editor = window.firstResponder as? NSTextView else { fatalError("Double click lost the cell editor") }
+        guard let editor = window.firstResponder as? NSTextView else { fatalError("Native editing did not open the field editor") }
         editor.insertText("edited \"name\"", replacementRange: editor.selectedRange())
         check(session.hasPendingCSVEdit && published == nil, "Typing marks a pending edit before the cell is committed")
-        _ = grid.control(NSControl(), textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        editor.insertNewline(nil)
         check(published?.rows[0][0] == "edited \"name\"" && !session.hasPendingCSVEdit,
               "Return commits the field editor and publishes its latest text")
         published = nil
-        doubleClick(grid, window: window, row: 0, col: 0)
+        session.commitCSVEdit?()
+        grid.editColumn(0, row: 0, with: nil, select: true)
         let cancelEditor = window.firstResponder as! NSTextView
         cancelEditor.insertText("discard", replacementRange: cancelEditor.selectedRange())
-        _ = grid.control(NSControl(), textView: cancelEditor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        cancelEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         check(!session.hasPendingCSVEdit && published == nil,
               "Escape discards the draft without publishing it")
-        doubleClick(grid, window: window, row: 0, col: 0)
+        session.commitCSVEdit?()
+        grid.editColumn(0, row: 0, with: nil, select: true)
         let tabEditor = window.firstResponder as! NSTextView
         tabEditor.insertText("tabbed", replacementRange: tabEditor.selectedRange())
-        _ = grid.control(NSControl(), textView: tabEditor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+        tabEditor.insertTab(nil)
+        try await Task.sleep(for: .milliseconds(50))
         check(window.firstResponder is NSTextView, "Tab commits and opens the next cell")
         check(published?.rows[0][0] == "tabbed", "Tab publishes the edited table to the model")
-        grid.cancelEditing()
-        doubleClick(grid, window: window, row: 0, col: 0)
+        _ = grid.abortEditing()
+        session.commitCSVEdit?()
+        grid.editColumn(0, row: 0, with: nil, select: true)
         let pending = window.firstResponder as! NSTextView
         pending.insertText("analysis edit", replacementRange: pending.selectedRange())
         let live = try session.csvAnalysisSnapshot()
         check(live.table.rows[0][0] == "analysis edit" && !session.hasPendingCSVEdit,
               "Analysis snapshot commits the active cell before reading data")
 
+        dataset.replace(with: CSVTable(columns: ["Renamed", "Value"], rows: [["fresh", "9"], ["other", "3"]]))
+        try await Task.sleep(for: .milliseconds(50))
+        check(grid.tableColumns[0].title == "Renamed" &&
+              grid.dataSource?.tableView?(grid, objectValueFor: grid.tableColumns[0], row: 0) as? String == "fresh",
+              "Same-size external replacements refresh headers and values")
+        grid.moveColumn(1, toColumn: 0)
+        grid.editColumn(0, row: 0, with: nil, select: true)
+        let reorderedEditor = window.firstResponder as! NSTextView
+        reorderedEditor.insertText("12", replacementRange: reorderedEditor.selectedRange())
+        _ = try session.csvAnalysisSnapshot()
+        check(dataset.rows[0] == ["fresh", "12"], "Editing a reordered column writes its dataset index")
+        var sortedRules = CSVArrangement.Rules()
+        sortedRules.set(column: 1, direction: .ascending, filter: .init())
+        dataset.apply(sortedRules)
+        try await Task.sleep(for: .milliseconds(50))
+        grid.editColumn(0, row: 0, with: nil, select: true)
+        let sortedEditor = window.firstResponder as! NSTextView
+        sortedEditor.insertText("20", replacementRange: sortedEditor.selectedRange())
+        _ = try session.csvAnalysisSnapshot()
+        check(dataset.rows[1][1] == "20" && dataset.arrangement.visibleRows == [0, 1],
+              "Editing a sorted row targets its original record before re-sorting")
+        let revision = dataset.revision
+        window.setContentSize(NSSize(width: 600, height: 350))
+        grid.scrollRowToVisible(1)
+        try await Task.sleep(for: .milliseconds(50))
+        check(dataset.revision == revision, "Resizing and scrolling do not mutate or rearrange the dataset")
+
+        dataset.replace(with: CSVTable(columns: (0..<12).map { "Variable \($0)" },
+                                       rows: (0..<100).map { row in (0..<12).map { "\(row)-\($0)" } }))
+        try await Task.sleep(for: .milliseconds(50))
+        host.layoutSubtreeIfNeeded()
+        let scroll = grid.enclosingScrollView!
+        let index = scroll.verticalRulerView as! CSVCaseIndexRuler
+        check(grid.tableColumns.count == dataset.columns.count && grid.tableColumns.allSatisfy { $0.identifier.rawValue != "-1" },
+              "Case numbers are outside the data table")
+        let pinnedX = index.convert(index.bounds, to: host).minX
+        grid.scrollColumnToVisible(11)
+        grid.scrollRowToVisible(80)
+        try await Task.sleep(for: .milliseconds(50))
+        host.layoutSubtreeIfNeeded()
+        check(scroll.contentView.bounds.minX > 0 && scroll.contentView.bounds.minY > 0 &&
+              index.convert(index.bounds, to: host).minX == pinnedX,
+              "The case index stays pinned during horizontal and vertical scrolling")
+        let headerFrame = index.convert(grid.headerView!.bounds, from: grid.headerView!)
+        check(index.bounds.intersects(headerFrame), "The blank ruler corner occupies the native header band")
+        check(index.dataset === dataset && dataset.analysisSnapshot().table.columns.count == 12,
+              "Index numbers never enter analysis or serialized data")
+        // Compare live backing pixels with a complete redraw after fractional
+        // scrolls in both directions: stale ruler labels must not accumulate.
+        index.wantsLayer = true
+        for offset: CGFloat in [600.5, 613, 637.5, 650, 626.5, 602, 0, 713.5] {
+            scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(20))
+            let livePixels = backingPixels(index)
+            index.needsDisplay = true
+            index.displayIfNeeded()
+            check(livePixels == backingPixels(index), "Live ruler matches a clean redraw at scroll offset \(offset)")
+        }
+
+        let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: image)
+        try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "/tmp/writertex-case-index.png"))
+
         let analysisSession = EditorSession()
-        let container = CSVTableContainerView()
-        container.session = analysisSession
-        container.storage = CSVStorage(CSVTable(columns: ["value", "value"], rows: [
+        let independent = CSVDataset(CSVTable(columns: ["value", "value"], rows: [
             ["1", "10"], ["", "20"], ["bad", "30"], ["Inf"], ["5", "50"]
         ]))
-        container.columnTypes[0] = .numeric
-        container.setUp()
-        container.setRules(column: 0, direction: nil,
-                           filter: CSVArrangement.Filter(condition: .doesNotContain, value: "bad"))
+        independent.columnTypes[0] = .numeric
+        analysisSession.csvDataset = independent
+        var rules = CSVArrangement.Rules()
+        rules.set(column: 0, direction: nil, filter: CSVArrangement.Filter(condition: .doesNotContain, value: "bad"))
+        independent.apply(rules)
         let all = try analysisSession.csvAnalysisSnapshot()
         let visible = try analysisSession.csvAnalysisSnapshot(scope: .visibleRows)
         check(all.sourceRows == [0, 1, 2, 3, 4] && visible.sourceRows == [0, 1, 3, 4],
@@ -83,9 +153,10 @@ struct CSVIntegrationChecks {
         check(second.values == [10, 20, nil, 50] && second.missingRows == [3],
               "Duplicate headers use column indices and short rows become missing values")
         check(visible.columnTypes[0] == .numeric, "Column type hints reach analysis snapshots")
-        container.storage.rows[0][0] = "999"
+        independent.setValue("999", row: 0, column: 0)
         check(visible.table.rows[0][0] == "1", "Later edits do not mutate an analysis snapshot")
-        container.setRules(column: 1, direction: .descending, filter: CSVArrangement.Filter())
+        rules.set(column: 1, direction: .descending, filter: CSVArrangement.Filter())
+        independent.apply(rules)
         let sorted = try analysisSession.csvAnalysisSnapshot(scope: .visibleRows)
         check(sorted.sourceRows == [4, 1, 0, 3], "Analysis follows sorted display order without losing original row indices")
         let exported = CSVEngine.parse(visible.csvText)
@@ -94,7 +165,7 @@ struct CSVIntegrationChecks {
             _ = try visible.numericColumn(at: 99)
             preconditionFailure("Invalid column should fail")
         } catch CSVAnalysisError.invalidColumn { }
-        container.endPreview()
+        analysisSession.csvDataset = nil
         do {
             _ = try analysisSession.csvAnalysisSnapshot()
             preconditionFailure("Closed CSV should not remain available for analysis")
@@ -102,12 +173,20 @@ struct CSVIntegrationChecks {
         print("All CSV integration checks passed")
     }
 
-    @MainActor static func doubleClick(_ grid: CSVGridBodyView, window: NSWindow, row: Int, col: Int) {
-        let point = grid.convert(NSPoint(x: CGFloat(col) * 150 + 20, y: CGFloat(row) * 22 + 11), to: nil)
-        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
-                                      windowNumber: window.windowNumber, context: nil, eventNumber: 1,
-                                      clickCount: 2, pressure: 1)!
-        grid.mouseDown(with: event)
+    @MainActor static func nativeTable(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView { return table }
+        return view.subviews.lazy.compactMap { nativeTable(in: $0) }.first
+    }
+
+    @MainActor static func backingPixels(_ view: NSView) -> Data {
+        let scale = view.window!.backingScaleFactor
+        let width = Int(ceil(view.bounds.width * scale)), height = Int(ceil(view.bounds.height * scale))
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.scaleBy(x: scale, y: scale)
+        view.layer!.render(in: context)
+        return Data(bytes: context.data!, count: width * height * 4)
     }
 
     static func check(_ value: Bool, _ description: String) {

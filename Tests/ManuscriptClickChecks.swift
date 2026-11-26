@@ -72,7 +72,7 @@ final class KeyWindow: NSWindow {
     @MainActor static func run() async {
         let paragraph = "Research on adolescence also suggests that chronotype development is associated with executive function, emotional control, and flexibility [@diss34; @diss105]. Moreover, recent studies also report a bidirectional correlation."
         let source = (0..<40).map { $0 % 8 == 0 ? "## Section \($0)\n\n\(paragraph)" : paragraph }.joined(separator: "\n\n")
-        let document = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+        let document = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen))
         let data = try! ManuscriptDocument.encode(document.load(source))
 
         let model = FileBrowserModel(), session = EditorSession(), columns = Columns()

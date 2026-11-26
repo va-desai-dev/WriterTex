@@ -13,68 +13,60 @@ struct EditorFindBar: View {
     @State private var replaceFocus = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if session.isFindBarPresented {
-                // Fields in one column, actions in another. The action column is pinned to
-                // its widest row's natural width and every row's buttons stretch to fill it,
-                // so both fields end at the same x and the buttons sit flush with them.
-                // A `PaneBar` like every other bar, so its height, fill and divider match
-                // the sidebar's search header across the split.
-                PaneBar(spacing: 6) {
-                    VStack(spacing: 4) {
-                        FindField(text: $strings.findString, placeholder: "Find", systemImage: "magnifyingglass",
-                                  identifier: "editor.search.query",
-                                  message: session.findMessage,
-                                  focusRequest: session.findFocusRequest + findFocus,
-                                  onSubmit: { session.performFind(NSEvent.modifierFlags.contains(.shift) ? .previousMatch : .nextMatch) },
-                                  onDismiss: session.dismissFind) {
-                            modeMenu
-                        } trailing: {
-                            MatchCaseToggle(ignoresCase: $ignoresCase)
-                            Divider().opacity(0.5)
-                            optionsMenu
-                        }
-                        if showsReplace {
-                            FindField(text: $strings.replacementString, placeholder: "Replace with", systemImage: "pencil",
-                                      identifier: "search.replacement",
-                                      focusRequest: replaceFocus,
-                                      onSubmit: { session.performFind(.replaceAndFind) },
-                                      onDismiss: session.dismissFind) {
-                                Text("With")
-                            }
-                            .disabled(strings.findString.isEmpty)
-                        }
+        if session.isFindBarPresented {
+            VStack(spacing: 4) {
+                PaneBar(edge: .top, showsDivider: false) {
+                    modeMenu
+                    FindField(text: $strings.findString, placeholder: "Find",
+                              identifier: "editor.search.query",
+                              message: session.findMessage,
+                              focusRequest: session.findFocusRequest + findFocus,
+                              onSubmit: { session.performFind(NSEvent.modifierFlags.contains(.shift) ? .previousMatch : .nextMatch) },
+                              onDismiss: session.dismissFind) {
+                    } trailing: {
+                        MatchCaseToggle(ignoresCase: $ignoresCase)
+                        Divider().opacity(0.5)
+                        optionsMenu
                     }
-                    .padding(.vertical, 5)
-                    VStack(alignment: .trailing , spacing: 4) {
+                    .frame(maxWidth: .infinity)
+                    Group {
                         navigationButtons
                             .frame(height: FindBarContent.rowHeight)
-                        if showsReplace {
-                            ControlGroup {
-                                Button { session.performFind(.replaceAndFind) } label: { Text("Replace").fillsFindRow() }
-                                    .help("Replace this match, then find the next one.")
-                                Button { session.performFind(.replaceAll) } label: { Text("All").fillsFindRow() }
-                                    .help("Replace every match.")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(height: FindBarContent.rowHeight)
-                            .disabled(strings.findString.isEmpty)
-                        }
                     }
                     .fixedSize(horizontal: true, vertical: false)
+                    .modifier(FindBarContent())
+                    .onExitCommand(perform: session.dismissFind)
+                    .onAppear { findFocus += 1; session.incrementalSearch() }
                 }
-                .modifier(FindBarContent())
-                .onExitCommand(perform: session.dismissFind)
-                .onAppear { findFocus += 1; session.incrementalSearch() }
+                if showsReplace {
+                    PaneBar(edge: .top, showsDivider: false) {
+                        FindField(text: $strings.replacementString, placeholder: "Replace with",
+                                  identifier: "search.replacement",
+                                  focusRequest: replaceFocus,
+                                  onSubmit: { session.performFind(.replaceAndFind) },
+                                  onDismiss: session.dismissFind) {
+                            Image(systemName: "pencil")
+                        }
+                                  .frame(maxWidth: .infinity)
+                                  .disabled(strings.findString.isEmpty)
+                        DynamicLiquidGlassStrip {
+                            Button { session.performFind(.replaceAndFind) } label: { Text("Replace") }
+                                .help("Replace this match, then find the next one.")
+                            Button { session.performFind(.replaceAll) } label: { Text("All") }
+                                .help("Replace every match.")
+                        }
+                        .frame(height: FindBarContent.rowHeight)
+                        .disabled(strings.findString.isEmpty)
+                    }
+                }
             }
-        }
-        .onChange(of: strings.findString) { searchAgain() }
-        .onChange(of: usesRegularExpression) { searchAgain() }
-        .onChange(of: ignoresCase) { searchAgain() }
-        .onChange(of: matchesFullWord) { searchAgain() }
-        .onChange(of: session.isFindBarPresented) {
-            if !session.isFindBarPresented { showsReplace = false }
+            .onChange(of: strings.findString) { searchAgain() }
+            .onChange(of: usesRegularExpression) { searchAgain() }
+            .onChange(of: ignoresCase) { searchAgain() }
+            .onChange(of: matchesFullWord) { searchAgain() }
+            .onChange(of: session.isFindBarPresented) {
+                if !session.isFindBarPresented { showsReplace = false }
+            }
         }
     }
 
@@ -96,21 +88,21 @@ struct EditorFindBar: View {
     }
 
     private var navigationButtons: some View {
-        ControlGroup {
+        DynamicLiquidGlassStrip {
             Button { session.performFind(.previousMatch) } label: { Image(systemName: "chevron.left").fillsFindRow() }
+                .buttonStyle(.glassSegment)
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .help("Find the previous match (⇧⌘G)").accessibilityLabel("Find Previous")
                 .disabled(strings.findString.isEmpty)
             Button { session.performFind(.nextMatch) } label: { Image(systemName: "chevron.right").fillsFindRow() }
+                .buttonStyle(.glassSegment)
                 .keyboardShortcut("g", modifiers: .command)
                 .help("Find the next match (⌘G)").accessibilityLabel("Find Next")
                 .disabled(strings.findString.isEmpty)
-            Button(action: session.dismissFind) { Text("Done").fillsFindRow() }
-                .buttonStyle(.accessoryBar)
+            Button(action: session.dismissFind) { Label("Done", systemImage: "xmark") }
                 .help("Close find bar (⎋)")
                 .accessibilityLabel("Close Find Bar")
+                .buttonStyle(.glassSegment)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
     }
 }

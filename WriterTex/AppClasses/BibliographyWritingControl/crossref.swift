@@ -16,6 +16,14 @@ enum CrossrefTypes: String, Sendable, CaseIterable, Identifiable {
     case institutional = "Institutional Material"
     var id: String { rawValue }
 
+    var displayName: String {
+        switch self {
+        case .journalart: String(localized: "Articles & Papers", comment: "Crossref work type group.")
+        case .books: String(localized: "Books & Chapters", comment: "Crossref work type group.")
+        case .institutional: String(localized: "Institutional Material", comment: "Crossref work type group.")
+        }
+    }
+
     var members: [String] {
         switch self {
         case .journalart:

@@ -25,27 +25,26 @@ enum IDESettingsTab: String, CaseIterable, Identifiable {
 /// in step.
 struct IDESettingsView: View {
     @State private var selectedTab: IDESettingsTab = .themes
+    @State private var showsSidebar = false
 
     var body: some View {
-        HStack {
+        NavigationSplitView {
             List(IDESettingsTab.allCases, id: \.self, selection: $selectedTab) { tab in
                 Label(tab.rawValue, systemImage: tab.iconName)
             }
             .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .frame(width: 180)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 300)
+        } detail: {
             Group {
                 switch selectedTab {
                     case .themes:
                         EditorThemeControls()
-                            .scrollContentBackground(.hidden)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .navigationSplitViewColumnWidth(min: 350, ideal: 420, max: 800)
         }
+        .frame(minHeight: 400, idealHeight: 450, maxHeight: 530)
         .foregroundStyle(Color.foreground)
         .tint(Color.accentColor)
-        .frame(width: 720, height: 520)
-        .toolbarBackground(.hidden, for: .windowToolbar)
     }
 }

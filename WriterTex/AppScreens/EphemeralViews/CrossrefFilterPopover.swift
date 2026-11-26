@@ -122,7 +122,7 @@ struct CrossrefFilterPopover: View {
                 } label: {
                     // Keep the structural checkbox handling your data model array
                     Toggle(isOn: groupBinding(group)) {
-                        Text(group.rawValue)
+                        Text(group.displayName)
                             .fontWeight(.bold)
                     }
                 }

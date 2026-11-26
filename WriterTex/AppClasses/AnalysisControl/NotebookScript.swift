@@ -155,7 +155,8 @@ nonisolated enum NotebookScript {
 
                 """
             case .correlation(_, let method):
-                let name = Self.quote(method.rawValue.lowercased())
+                // R names the methods itself; the raw values are display names kept for saved notebooks.
+                let name = Self.quote(method == .pearson ? "pearson" : "spearman")
                 let use = Self.quote(step.missing == .listwise ? "complete.obs" : "pairwise.complete.obs")
                 let adjustment = switch step.adjustment {
                     case .none: "none"

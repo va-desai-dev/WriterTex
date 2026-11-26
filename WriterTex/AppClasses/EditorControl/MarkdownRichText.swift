@@ -8,6 +8,24 @@ extension NSAttributedString.Key {
     static let markdownInline = NSAttributedString.Key("TypeNBash.markdownInline")
     /// Source an atomic run stands for: "wiki:<target>", "image:<alt>\u{1F}<url>".
     static let markdownSpan = NSAttributedString.Key("TypeNBash.markdownSpan")
+    /// Explicit paragraph alignment, rendered by the style sheet.
+    static let manuscriptAlignment = NSAttributedString.Key("WriterTex.manuscriptAlignment")
+    /// Font family the author chose for the run; absent for the style's own.
+    static let manuscriptFontSize = NSAttributedString.Key("WriterTex.manuscriptFontSize")
+    static let manuscriptFont = NSAttributedString.Key("WriterTex.manuscriptFont")
+    /// Text color the author chose for the run, as an sRGB `#RRGGBBAA` code;
+    /// absent for the color its role is drawn in.
+    static let manuscriptColor = NSAttributedString.Key("WriterTex.manuscriptColor")
+}
+
+/// Fit at layout time, so narrowing a window never changes the saved figure size.
+final class ManuscriptFigureAttachment: NSTextAttachment {
+    override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect,
+                                   glyphPosition position: CGPoint, characterIndex charIndex: Int) -> CGRect {
+        let available = max(1, lineFrag.width - 2 * (textContainer?.lineFragmentPadding ?? 0))
+        let scale = min(1, available / max(bounds.width, 1))
+        return bounds.applying(CGAffineTransform(scaleX: scale, y: scale))
+    }
 }
 
 /// A text block that isn't a table cell otherwise shrinks to its narrowest
@@ -39,9 +57,9 @@ enum MarkdownListKind: CaseIterable {
 
     var title: String {
         switch self {
-        case .bulleted: "Bulleted List"
-        case .dashed: "Dashed List"
-        case .numbered: "Numbered List"
+        case .bulleted: String(localized: "Bulleted List")
+        case .dashed: String(localized: "Dashed List")
+        case .numbered: String(localized: "Numbered List")
         }
     }
 }
@@ -71,7 +89,33 @@ final class MarkdownTable: NSTextTable {
         self.style = style
     }
 
+    /// An embedded image occupies one complete paragraph, independent of the insertion style.
+    func figure(image: NSImage, alt: String, source: String, width: CGFloat) -> NSAttributedString {
+        let attachment = ManuscriptFigureAttachment()
+        attachment.image = image
+        let paper = NSPrintInfo.shared.paperSize
+        let maximum = min(width, paper.width - 2 * ManuscriptPDF.margin)
+        let scale = min(1, maximum / max(image.size.width, 1),
+                        (paper.height - 2 * ManuscriptPDF.margin) / max(image.size.height, 1))
+        attachment.bounds = CGRect(origin: .zero, size: CGSize(width: image.size.width * scale, height: image.size.height * scale))
+        var attributes = style.bodyAttributes
+        attributes[.manuscriptAlignment] = NSTextAlignment.center.rawValue
+        style.apply(to: &attributes)
+        let figure = NSMutableAttributedString(string: "\u{FFFC}\n", attributes: attributes)
+        figure.addAttributes([.attachment: attachment, .markdownSpan: "image:\(alt)\u{1F}\(source)"],
+                             range: NSRange(location: 0, length: 1))
+        return figure
+    }
+
     // MARK: Paragraph formatting
+
+    func applyingAlignment(_ alignment: NSTextAlignment, to text: NSAttributedString) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: text)
+        let range = NSRange(location: 0, length: result.length)
+        result.addAttribute(.manuscriptAlignment, value: alignment.rawValue, range: range)
+        style.restyle(result, in: range)
+        return result
+    }
 
     func headingSelection(in text: NSAttributedString) -> (level: Int?, canApply: Bool) {
         var levels = Set<Int>()
@@ -109,8 +153,8 @@ final class MarkdownTable: NSTextTable {
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
             var updated = attributes
             updated[.paragraphStyle] = style.bodyParagraphStyle
-            updated[.foregroundColor] = theme.bodyText
             updated[.markdownHeading] = nil
+            updated[.foregroundColor] = style.color(for: updated)
             style.apply(to: &updated)
             result.setAttributes(updated, range: range)
         }
@@ -138,6 +182,7 @@ final class MarkdownTable: NSTextTable {
             let paragraph = (value as? NSParagraphStyle ?? style.bodyParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
             paragraph.textBlocks = enabled ? [block] : []
             result.addAttribute(.paragraphStyle, value: paragraph, range: range)
+            style.recolor(result, in: range)
         }
         return result
     }

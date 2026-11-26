@@ -6,17 +6,9 @@
 //
 
 import Foundation
-import SwiftData
-import SwiftUI
 import Observation
 
-/// A parsed CSV as a value.
-///
-/// `CSVStorage` below is a mutable class the grid edits in place, which is what
-/// the grid wants and exactly what a parsed dataset cannot be: it is parsed
-/// off the main actor and has to be `Sendable`. So the model carries one of
-/// these and the view turns it into storage. `nonisolated` because the
-/// target's default isolation is `MainActor`.
+/// A parsed dataset value, safe to pass to background analysis and serialization.
 nonisolated struct CSVTable: Sendable {
     var columns: [String] = []
     var rows: [[String]] = []
@@ -116,33 +108,64 @@ nonisolated extension CSVArrangement.VariableFlag {
     }
 }
 
-/// Flat, unobserved memory footprint designed to handle millions of cells instantly
-final class CSVStorage {
-    var columns: [String] = []
-    var rows: [[String]] = []
+/// Editable dataset independent of any window. NotebookModel owns its lifetime;
+/// views read cells and submit edits, while analysis takes immutable snapshots.
+@Observable
+final class CSVDataset {
+    private(set) var table: CSVTable
+    private(set) var revision = 0
+    var columnTypes: [Int: CSVArrangement.VariableFlag] = [:]
+    var inferredTypes: [Int: CSVArrangement.VariableFlag] = [:]
+    @ObservationIgnored let arrangement = CSVArrangement()
+    @ObservationIgnored var onEdit: ((CSVTable) -> Void)?
 
-    static let empty = CSVStorage()
-
-    init() { }
+    var columns: [String] { table.columns }
+    var rows: [[String]] { table.rows }
+    var rules: CSVArrangement.Rules { arrangement.rules }
 
     init(_ table: CSVTable) {
-        self.columns = table.columns
-        self.rows = table.rows
+        self.table = table
+        arrangement.rebuild(from: self)
     }
 
-    /// A snapshot of the current cells, to hand back to a model or write to disk.
-    var table: CSVTable {
-        CSVTable(columns: self.columns, rows: self.rows)
+    func replace(with table: CSVTable) {
+        self.table = table
+        arrangement.rebuild(from: self)
+        revision += 1
     }
 
-    func clear() {
-        columns.removeAll()
-        rows.removeAll()
+    func apply(_ rules: CSVArrangement.Rules) {
+        guard rules != arrangement.rules else { return }
+        arrangement.rules = rules
+        arrangement.rebuild(from: self)
+        revision += 1
+    }
+
+    func value(row: Int, column: Int) -> String {
+        guard rows.indices.contains(row), columns.indices.contains(column),
+              rows[row].indices.contains(column) else { return "" }
+        return rows[row][column]
+    }
+
+    func setValue(_ value: String, row: Int, column: Int) {
+        guard rows.indices.contains(row), columns.indices.contains(column),
+              self.value(row: row, column: column) != value else { return }
+        while table.rows[row].count <= column { table.rows[row].append("") }
+        table.rows[row][column] = value
+        if arrangement.affectsArrangement(column: column) { arrangement.rebuild(from: self) }
+        revision += 1
+        onEdit?(table)
+    }
+
+    func analysisSnapshot(scope: CSVAnalysisSnapshot.Scope = .allRows) -> CSVAnalysisSnapshot {
+        let sourceRows = scope == .allRows ? Array(rows.indices) : arrangement.visibleRows
+        let captured = scope == .allRows ? table : CSVTable(columns: columns, rows: sourceRows.map { rows[$0] })
+        return CSVAnalysisSnapshot(table: captured, sourceRows: sourceRows,
+                                   columnTypes: inferredTypes.merging(columnTypes) { $1 })
     }
 }
 
-/// A view-only sort + filter over a `CSVStorage`, the way Numbers' column menu
-/// works: the rules reorder and hide rows for display and never touch the
+/// A sort + filter projection over a `CSVDataset`: the rules reorder and hide rows for display and never touch the
 /// file's record order, so arranging a table doesn't dirty the document.
 ///
 /// `visibleRows` is the indirection the grid draws through — display row *n* is
@@ -166,6 +189,21 @@ final class CSVArrangement {
         case factor = "Factor"
         case skip = "Skip"
         var id: String { self.rawValue }
+
+        /// The raw value is stored in notebooks; this is what the user reads.
+        var displayName: String {
+            switch self {
+            case .logical: String(localized: "Logical", comment: "Variable type.")
+            case .character: String(localized: "Character", comment: "Variable type: text.")
+            case .integer: String(localized: "Integer", comment: "Variable type.")
+            case .numeric: String(localized: "Numeric", comment: "Variable type.")
+            case .datetime: String(localized: "DateTime", comment: "Variable type: date and time.")
+            case .date: String(localized: "Date", comment: "Variable type.")
+            case .time: String(localized: "Time", comment: "Variable type.")
+            case .factor: String(localized: "Factor", comment: "Variable type: categorical.")
+            case .skip: String(localized: "Skip", comment: "Variable type: leave the column out.")
+            }
+        }
 
         var icon: String {
             switch self {
@@ -195,6 +233,19 @@ final class CSVArrangement {
 
         var id: String { self.rawValue }
         var needsValue: Bool { self != .isEmpty && self != .isNotEmpty }
+
+        var displayName: String {
+            switch self {
+            case .contains: String(localized: "contains", comment: "Filter condition.")
+            case .doesNotContain: String(localized: "does not contain", comment: "Filter condition.")
+            case .equals: String(localized: "is", comment: "Filter condition: equals.")
+            case .doesNotEqual: String(localized: "is not", comment: "Filter condition: does not equal.")
+            case .beginsWith: String(localized: "begins with", comment: "Filter condition.")
+            case .endsWith: String(localized: "ends with", comment: "Filter condition.")
+            case .isEmpty: String(localized: "is empty", comment: "Filter condition.")
+            case .isNotEmpty: String(localized: "is not empty", comment: "Filter condition.")
+            }
+        }
 
         func matches(_ field: String, _ value: String) -> Bool {
             switch self {
@@ -255,9 +306,6 @@ final class CSVArrangement {
         }
     }
 
-    /// Shared identity arrangement, for a grid with no container attached yet.
-    static let identity = CSVArrangement()
-
     var rules = Rules()
 
     /// Display row → storage row.
@@ -283,7 +331,7 @@ final class CSVArrangement {
     /// Recomputes `visibleRows`: O(rows) filtering, O(rows log rows) sorting.
     /// Cheap enough to run on every rule change and after edits to a ruled
     /// column, which is the only thing that keeps the mapping honest.
-    func rebuild(from storage: CSVStorage) {
+    func rebuild(from storage: CSVDataset) {
         let active = self.rules.filters
             .filter(\.value.isActive)
             .map { (column: $0.key, filter: $0.value) }
@@ -318,7 +366,7 @@ final class CSVArrangement {
     }
 
     /// Short rows are legal CSV, so a missing cell reads as empty.
-    private static func field(_ storage: CSVStorage, _ row: Int, _ column: Int) -> String {
+    private static func field(_ storage: CSVDataset, _ row: Int, _ column: Int) -> String {
         let cells = storage.rows[row]
         return column < cells.count ? cells[column] : ""
     }
@@ -389,13 +437,6 @@ struct CSVEngine {
         return CSVTable(columns: firstRow, rows: Array(parsedRows.dropFirst()))
     }
 
-    static func parse(_ text: String, into storage: CSVStorage) {
-        storage.clear()
-        let table = Self.parse(text)
-        storage.columns = table.columns
-        storage.rows = table.rows
-    }
-
     nonisolated static func generate(from table: CSVTable) -> String {
         var output = ""
         let escapedHeaders = table.columns.map { escapeField($0) }.joined(separator: ",")
@@ -406,10 +447,6 @@ struct CSVEngine {
             output.append(escapedCells + "\n")
         }
         return output
-    }
-
-    static func generate(from storage: CSVStorage) -> String {
-        Self.generate(from: storage.table)
     }
 
     nonisolated private static func escapeField(_ field: String) -> String {

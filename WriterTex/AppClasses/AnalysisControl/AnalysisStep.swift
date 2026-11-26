@@ -64,22 +64,27 @@ nonisolated struct AnalysisStep: Identifiable, Hashable, Codable, Sendable {
     var title: String {
         let names = self.columns.map(\.label).joined(separator: ", ")
         return switch self.operation {
-        case .describe: "Descriptives — \(names)"
-        case .frequency: "Frequencies — \(names)"
-        case .crossTabulation: "Cross-Tabulation — \(names)"
+        case .describe: String(localized: "Descriptives — \(names)", comment: "Step title; %@ lists the columns.")
+        case .frequency: String(localized: "Frequencies — \(names)", comment: "Step title; %@ lists the columns.")
+        case .crossTabulation: String(localized: "Cross-Tabulation — \(names)", comment: "Step title; %@ lists the columns.")
         case .chiSquareIndependence(let rows, let columns):
-            "Chi-Square — \(rows.label) × \(columns.label)"
-        case .correlation(_, let method): "\(method.rawValue) Correlation — \(names)"
-        case .oneSampleT(let column, let value): "One-Sample t — \(column.label) vs \(value)"
+            String(localized: "Chi-Square — \(rows.label) × \(columns.label)", comment: "Step title; %1$@ is the row variable, %2$@ the column variable.")
+        case .correlation(_, let method):
+            String(localized: "\(method.displayName) Correlation — \(names)", comment: "Step title; %1$@ is the correlation method, %2$@ lists the columns.")
+        case .oneSampleT(let column, let value):
+            String(localized: "One-Sample t — \(column.label) vs \(value.formatted())", comment: "Step title; %1$@ is the column, %2$@ the test value.")
         case .independentT(let outcome, let group, _):
-            "Independent Sample t — \(outcome.label) by \(group.label)"
-        case .pairedT(let first, let second): "Paired t — \(first.label) vs \(second.label)"
+            String(localized: "Independent Sample t — \(outcome.label) by \(group.label)", comment: "Step title; %1$@ is the outcome, %2$@ the grouping variable.")
+        case .pairedT(let first, let second):
+            String(localized: "Paired t — \(first.label) vs \(second.label)", comment: "Step title; %1$@ and %2$@ are the paired columns.")
         case .oneWayANOVA(let outcome, let factor):
-            "One-Way ANOVA — \(outcome.label) by \(factor.label)"
+            String(localized: "One-Way ANOVA — \(outcome.label) by \(factor.label)", comment: "Step title; %1$@ is the outcome, %2$@ the factor.")
+        case .factorialANOVA(let outcome, let factors) where factors.count == 2:
+            String(localized: "Two-Way ANOVA — \(outcome.label) by \(factors.map(\.label).joined(separator: " × "))", comment: "Step title; %1$@ is the outcome, %2$@ the factors.")
         case .factorialANOVA(let outcome, let factors):
-            "\(factors.count == 2 ? "Two-Way" : "Factorial") ANOVA — \(outcome.label) by \(factors.map(\.label).joined(separator: " × "))"
+            String(localized: "Factorial ANOVA — \(outcome.label) by \(factors.map(\.label).joined(separator: " × "))", comment: "Step title; %1$@ is the outcome, %2$@ the factors.")
         case .linearRegression(let outcome, let predictors):
-            "Linear Regression — \(outcome.label) on \(predictors.map(\.column.label).joined(separator: " + "))"
+            String(localized: "Linear Regression — \(outcome.label) on \(predictors.map(\.column.label).joined(separator: " + "))", comment: "Step title; %1$@ is the outcome, %2$@ the predictors.")
         }
     }
 }
@@ -94,7 +99,7 @@ nonisolated struct ColumnReference: Hashable, Codable, Sendable {
     var index: Int
     var name: String
 
-    var label: String { self.name.isEmpty ? "Column \(self.index + 1)" : self.name }
+    var label: String { self.name.isEmpty ? String(localized: "Column \(self.index + 1)", comment: "An unnamed column, by position.") : self.name }
 }
 
 /// Each case is one analysis the user picked, never a family the kernel chooses
@@ -143,6 +148,14 @@ nonisolated enum VarianceAssumption: String, CaseIterable, Identifiable, Codable
     case pooled = "Pooled"
 
     var id: String { self.rawValue }
+
+    /// The raw value is stored in notebooks; this is what the user reads.
+    var displayName: String {
+        switch self {
+        case .welch: String(localized: "Welch", comment: "Variance assumption: Welch's unequal-variance t test.")
+        case .pooled: String(localized: "Pooled", comment: "Variance assumption: pooled (equal) variances.")
+        }
+    }
 }
 
 /// Notebooks written before significance testing have no `adjustment` key, and
@@ -169,6 +182,15 @@ nonisolated enum PValueAdjustment: String, CaseIterable, Identifiable, Codable, 
     case benjaminiHochberg = "Benjamini–Hochberg"
 
     var id: String { self.rawValue }
+
+    /// The raw value is stored in notebooks; this is what the user reads.
+    var displayName: String {
+        switch self {
+        case .none: String(localized: "None", comment: "No p-value adjustment.")
+        case .holm: String(localized: "Holm", comment: "Holm p-value adjustment.")
+        case .benjaminiHochberg: String(localized: "Benjamini–Hochberg", comment: "Benjamini–Hochberg p-value adjustment.")
+        }
+    }
 
     /// Holm controls the family-wise error rate and is uniformly more powerful
     /// than Bonferroni; Benjamini–Hochberg controls the false discovery rate
@@ -205,6 +227,14 @@ nonisolated enum CorrelationMethod: String, CaseIterable, Identifiable, Codable,
     case spearman = "Spearman Rank Order"
 
     var id: String { self.rawValue }
+
+    /// The raw value is stored in notebooks; this is what the user reads.
+    var displayName: String {
+        switch self {
+        case .pearson: String(localized: "Pearson Product Moment", comment: "Correlation method.")
+        case .spearman: String(localized: "Spearman Rank Order", comment: "Correlation method.")
+        }
+    }
 }
 
 /// How a step treats rows it cannot use. There is no default that is right for
@@ -218,16 +248,22 @@ nonisolated enum MissingPolicy: String, CaseIterable, Identifiable, Codable, Sen
     case fail = "Fail on Missing"
 
     var id: String { self.rawValue }
+
+    /// The raw value is stored in notebooks; this is what the user reads.
+    var displayName: String {
+        switch self {
+        case .pairwise: String(localized: "Pairwise", comment: "Missing-value policy.")
+        case .listwise: String(localized: "Listwise", comment: "Missing-value policy.")
+        case .fail: String(localized: "Fail on Missing", comment: "Missing-value policy: stop the step instead of dropping rows.")
+        }
+    }
 }
 
 // MARK: - Results
 
 /// A finished calculation, bound to the exact input it was computed from.
-///
-/// Results are session values, not document content: the sidecar stores steps
-/// only, so a notebook in Git stays small and never carries numbers that no
-/// longer match the data.
-nonisolated struct AnalysisResult: Sendable {
+/// Saved inside its step's `AnalysisOutput`.
+nonisolated struct AnalysisResult: Hashable, Codable, Sendable {
     let stepID: UUID
     let title: String
     let tables: [AnalysisResultTable]
@@ -237,16 +273,29 @@ nonisolated struct AnalysisResult: Sendable {
     let input: AnalysisInputSummary
 }
 
-nonisolated struct AnalysisResultTable: Identifiable, Sendable {
+nonisolated struct AnalysisResultTable: Identifiable, Hashable, Codable, Sendable {
+    /// For `ForEach` only: never saved, and not part of the table's value.
     let id = UUID()
     var caption: String?
     var columns: [String]
     var rows: [[AnalysisCell]]
+
+    private enum CodingKeys: String, CodingKey { case caption, columns, rows }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.caption == rhs.caption && lhs.columns == rhs.columns && lhs.rows == rhs.rows
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(self.caption)
+        hasher.combine(self.columns)
+        hasher.combine(self.rows)
+    }
 }
 
 /// Cells carry their kind, not their formatting: a count and a coefficient print
 /// differently, and that decision belongs to the view.
-nonisolated enum AnalysisCell: Hashable, Sendable {
+nonisolated enum AnalysisCell: Hashable, Codable, Sendable {
     case text(String)
     case count(Int)
     case number(Double)
@@ -272,7 +321,7 @@ nonisolated enum AnalysisCell: Hashable, Sendable {
 
 /// Identifies the table a result was computed from, so a stale result can be
 /// labelled instead of silently redrawn beside data it never saw.
-nonisolated struct AnalysisInputSummary: Hashable, Sendable {
+nonisolated struct AnalysisInputSummary: Hashable, Codable, Sendable {
     let dataset: String
     let scope: CSVAnalysisSnapshot.Scope
     let rowCount: Int
@@ -282,6 +331,56 @@ nonisolated struct AnalysisInputSummary: Hashable, Sendable {
     let capturedAt: Date
 
     var datasetLabel: String { self.dataset.isEmpty ? "Open Table" : self.dataset }
+}
+
+// MARK: - Output
+
+/// One step's run, kept as it ran: the step, the result, and what it was
+/// computed under. A step runs once; analysing changed data is a new step,
+/// so the notebook reads as a record of what was run, in order.
+///
+/// Nothing here follows the dataset afterwards. Comparing `result.input.fingerprint`,
+/// `missingCodes` and `kernelVersion` with the notebook as it stands says
+/// whether the output still describes it.
+nonisolated struct AnalysisOutput: Hashable, Codable, Sendable {
+    /// The step as it ran. The notebook's own copy can move on, as when a
+    /// column it reads is moved.
+    let step: AnalysisStep
+    let result: AnalysisResult
+    let missingCodes: [String]
+    let kernelVersion: Int
+
+    var stepID: UUID { self.step.id }
+}
+
+/// The outputs of a `.wrstatx` notebook, stored as its `output.json`.
+nonisolated struct AnalysisOutputFile: Codable, Hashable, Sendable {
+    static let byteLimit = 16 * 1_024 * 1_024
+
+    var version = 1
+    var outputs: [AnalysisOutput] = []
+
+    static func decode(_ data: Data) throws -> Self {
+        guard data.count <= Self.byteLimit else {
+            throw CSVAnalysisError.unsupportedNotebook("The notebook’s outputs must be a file smaller than \(Self.byteLimit >> 20) MB.")
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
+        let file = try decoder.decode(Self.self, from: data)
+        guard file.version == 1 else {
+            throw CSVAnalysisError.unsupportedNotebook("Unsupported output format version \(file.version).")
+        }
+        return file
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
+        return try encoder.encode(self)
+    }
 }
 
 // MARK: - Document

@@ -28,10 +28,10 @@ final class CrossrefStub: URLProtocol, @unchecked Sendable {
             precondition(url.host == "api.crossref.org" && url.path == "/works")
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
             precondition(query.contains(URLQueryItem(name: "query.bibliographic", value: "A & B")))
-            precondition(query.contains(URLQueryItem(name: "rows", value: "100")))
+            precondition(query.contains(URLQueryItem(name: "rows", value: "1000")))
             return (200, Data("{\"message\":{\"items\":[\(work)]}}".utf8))
         }
-        let results = try await service.searchSources(query: " A & B ", maxRows: 999)
+        let results = try await service.searchSources(query: " A & B ", maxRows: 5000)
         let citation = results[0].citation
         precondition(citation.title == "A & B" && citation.type == "article-journal")
         precondition(citation.year == "2024" && citation.containerTitle == "Journal")

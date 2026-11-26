@@ -2,6 +2,8 @@ import SwiftUI
 
 struct BibliographyInspector: View {
     @ObservedObject var library: BibLibrary
+    /// The manuscript citing from `library`, read for its cited keys.
+    let manuscript: FileBrowserModel
     let onChooseFile: () -> Void
     let onCreateFile: () -> Void
     @State private var browser = BibliographyBrowserModel()
@@ -9,6 +11,22 @@ struct BibliographyInspector: View {
     @State private var sheetIsPresented = false
     @State private var editTarget: BibEntry?
 
+    private var entryCount: Int {
+        let total = library.entries.count
+        let cited = citedKeys().count
+        let isToggled = showingCited().wrappedValue
+        if isToggled == true {
+            return cited
+        }
+        return total
+    }
+
+    private func showingCited() -> Binding<Bool> {
+        Binding(
+            get: { browser.citedKeys != nil },
+            set: { browser.citedKeys = $0 ? citedKeys() : nil }
+        )
+    }
     var body: some View {
         List(selection: $browser.selection) {
             ForEach(browser.entries(in: library)) { entry in
@@ -33,12 +51,14 @@ struct BibliographyInspector: View {
         .safeAreaBarOrInset(edge: .bottom) {
             searchfooter
         }
-        .paneBar(.top, bar: {
+        .safeAreaBarOrInset(edge: .top) {
             PaneBar(edge: .top, showsDivider: false) {
                 header
             } accessory: {
-                PaneBar(edge: .top, showsDivider: true) {
-                    Text(browser.selection.isEmpty ? "\(library.entries.count) References" : "\(browser.selection.count) Selected")
+                PaneBar(edge: .top, showsDivider: false) {
+                    Text(
+                        browser.selection.isEmpty ? "\(entryCount) References" : "\(browser.selection.count) Selected"
+                    )
                     Spacer(minLength: 0)
                     if let message = library.lastMessage {
                         Text(message)
@@ -47,18 +67,20 @@ struct BibliographyInspector: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-        })
+        }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if library.fileURL == nil {
-                placeholder("Choose a bibliography", detail: "Choose or create the .bib file this manuscript cites from.")
+                placeholder(String(localized: "Choose a Bibliography"), detail: String(localized: "Choose or create the .bib file this manuscript cites from."))
             } else if library.document == nil {
-                placeholder(library.lastMessage == nil ? "Loading bibliography…" : "Bibliography unavailable",
+                placeholder(String(localized: library.lastMessage == nil ? "Loading bibliography…" : "Bibliography unavailable"),
                             detail: "")
             } else if library.entries.isEmpty {
-                placeholder("No citations yet", detail: "Save a citation from Safari with CiteTex, or add one in the editor.")
+                placeholder(String(localized: "No citations yet"), detail:String(localized:  "Save a citation from Safari with CiteTex, or add one in the editor."))
+            } else if browser.entries(in: library).isEmpty, browser.search.isEmpty, browser.citedKeys != nil {
+                placeholder(String(localized: "No cited references"), detail: String(localized: "The manuscript doesn’t cite any entry in this bibliography yet."))
             } else if browser.entries(in: library).isEmpty {
-                placeholder("No matches", detail: "Try another author, title, or citation key.")
+                placeholder(String(localized: "No matches"), detail: String(localized: "Try another author, title, or citation key."))
             }
         }
         .onCopyCommand {
@@ -70,18 +92,26 @@ struct BibliographyInspector: View {
                 ReferenceDetailSheet(entry: entry, library: library)
             }
         }
-        .confirmationDialog("Remove \(browser.pendingRemoval.count) citations?", isPresented: Binding(
+        .confirmationDialog(String(localized: "Remove \(browser.pendingRemoval.count) citations?"), isPresented: Binding(
             get: { !browser.pendingRemoval.isEmpty },
             set: { if !$0 { browser.pendingRemoval.removeAll() } }
         ), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { browser.remove(from: library) }
             Button("Cancel", role: .cancel) { browser.pendingRemoval.removeAll() }
         } message: {
-            Text("This removes the entries from the bibliography file. Citations using these keys will no longer resolve.")
+            Text(String(localized: "This removes the entries from the bibliography file. Citations using these keys will no longer resolve."))
         }
         .onChange(of: library.fileURL) { browser.reset() }
         .onChange(of: library.entries) {
+            guard !browser.selection.isEmpty else { return }
             browser.selection.formIntersection(Set(library.entries.map(\.id)))
+        }
+        .task(id: browser.citedKeys != nil) {
+            guard browser.citedKeys != nil else { return }
+            await sampleCitedKeys()
+        }
+        .onChange(of: browser.citedKeys) {
+            browser.selection.formIntersection(Set(browser.entries(in: library).map(\.id)))
         }
         .onChange(of: browser.search) {
             browser.selection.formIntersection(Set(browser.entries(in: library).map(\.id)))
@@ -139,7 +169,7 @@ struct BibliographyInspector: View {
             } label: {
                 HStack {
                     Image(systemName: "books.vertical")
-                    Text(library.fileURL?.lastPathComponent ?? "Choose Bibliography…")
+                    Text(library.fileURL?.lastPathComponent ?? String(localized: "Choose Bibliography…", comment: "A button that lets the user choose a bibliography file."))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
@@ -151,18 +181,45 @@ struct BibliographyInspector: View {
             .buttonStyle(.glassTitleButton)
             .help(library.fileURL.map(library.displayPath) ?? "Choose or create a bibliography")
             Menu("Citation Actions", systemImage: "ellipsis") {
+                Toggle("Show Only Cited References", isOn: showingCited())
+                Divider()
                 Button("Select All Matches") { browser.selection = Set(browser.entries(in: library).map(\.id)) }
                 Button("Deselect All") { browser.selection.removeAll() }
+                    .disabled(browser.selection.isEmpty)
                 Divider()
                 Button("Copy BibTeX") { browser.copy(ids: browser.selection, in: library, source: true) }
                     .disabled(browser.selection.isEmpty)
                 Button("Remove Selected…", role: .destructive) { browser.pendingRemoval = browser.selection }
+                    .disabled(browser.selection.isEmpty)
             }
-            .disabled(browser.selection.isEmpty)
+            .disabled(library.entries.isEmpty)
             .labelStyle(.iconOnly)
             .menuIndicator(.hidden)
             .menuStyle(.button)
             .buttonStyle(.glassButton)
+        }
+    }
+
+    /// The keys the manuscript cites now, edits included.
+    private func citedKeys() -> Set<String> {
+        guard let text = try? manuscript.manuscriptSnapshot() else { return [] }
+        return ManuscriptCitations.citedKeys(in: text)
+    }
+
+    /// Re-reads the cited keys every few seconds while the filter is on. Only a
+    /// hash of the last text is kept, and the rich text is copied only after it
+    /// changes, so an idle manuscript costs one string comparison per pass.
+    private func sampleCitedKeys() async {
+        var previousHash = manuscript.pendingReadableText?.hashValue
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { return }
+            guard browser.citedKeys != nil, let text = manuscript.pendingReadableText else { continue }
+            let hash = text.hashValue
+            guard hash != previousHash else { continue }
+            previousHash = hash
+            let keys = citedKeys()
+            if keys != browser.citedKeys { browser.citedKeys = keys }
         }
     }
 

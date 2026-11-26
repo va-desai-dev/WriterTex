@@ -29,10 +29,10 @@ struct EntryView: View {
                 Text("WriterTex")
                     .font(.title)
                     .fontWeight(.bold)
-                Text("Version \(AppVersion.current)")
+                Text(LocalizedStringKey("Version \(AppVersion.current)"))
                     .font(.headline)
                     .foregroundStyle(.secondary)
-                Text("Copyright © 2026 Vedant A. Desai")
+                Text(LocalizedStringKey("Copyright © 2026 Vedant A. Desai"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -108,7 +108,7 @@ struct EntryView: View {
     private var modePicker: some View {
         Picker("Document Type", selection: $mode) {
             ForEach(AppModes.allCases) { mode in
-                Label { Text(mode.rawValue) } icon: { mode.icon }
+                Label { Text(mode.localizedLabel) } icon: { mode.icon }
                     .tag(mode)
             }
         }

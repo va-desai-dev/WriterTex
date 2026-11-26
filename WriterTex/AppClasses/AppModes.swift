@@ -7,6 +7,13 @@ enum AppModes: String, CaseIterable, Hashable, Sendable, Identifiable {
     case files = "Manuscript"
     case notebook = "Analysis Notebook"
 
+    var localizedLabel: LocalizedStringKey {
+        switch self {
+            case .files: "Manuscript"
+            case .notebook: "Analysis Notebook"
+        }
+    }
+
     var id: String { rawValue }
 
     var contentType: UTType {
@@ -16,7 +23,7 @@ enum AppModes: String, CaseIterable, Hashable, Sendable, Identifiable {
         }
     }
 
-    var newLabel: String {
+    var newLabel: LocalizedStringKey {
         switch self {
             case .files: "New Manuscript"
             case .notebook: "New Analysis"

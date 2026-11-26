@@ -53,7 +53,7 @@ import SwiftUI
         let window = FixtureWindow(contentRect: NSRect(x: 50, y: 50, width: 850, height: 600),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let document = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+        let document = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen))
         let native = NSMutableAttributedString()
         for (level, text) in [(1, "Research Notes"), (2, "Video Reaction"), (3, "Working Questions"), (0, "A short body paragraph.")] {
             native.append(document.applyingHeading(level, to: NSAttributedString(string: text, attributes: document.style.bodyAttributes)))
@@ -109,8 +109,8 @@ import SwiftUI
             window.makeKeyAndOrderFront(nil)
             try? await Task.sleep(for: .milliseconds(200))
             let view = session.findTextView as! MarkdownRichTextView
-            precondition(view.wantsLayer && view.layer != nil && !view.drawsBackground,
-                         "Native text rendering must own its backing surface while retaining transparency")
+            precondition(!view.wantsLayer && !view.drawsBackground,
+                         "Text draws transparently into the page, with no layer of its own")
             window.makeFirstResponder(view)
             view.selectedTextAttributes = [.backgroundColor: NSColor.magenta, .foregroundColor: NSColor.white]
             let original = NSAttributedString(attributedString: view.textStorage!)

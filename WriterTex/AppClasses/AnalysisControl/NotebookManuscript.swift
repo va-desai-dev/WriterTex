@@ -5,7 +5,7 @@ import AppKit
 /// result can go straight into writing without retyping a number. Builds a
 /// whole new manuscript, or one step's section for the pasteboard.
 @MainActor struct NotebookManuscript {
-    private let builder = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))
+    private let builder = MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen))
 
     static func document(
         title: String,

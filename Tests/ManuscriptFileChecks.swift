@@ -54,7 +54,7 @@ struct ManuscriptFileChecks {
         check(saved.starts(with: Data("bplist".utf8)), "An untouched new manuscript still saves in the current format")
         check(ManuscriptDocument.bibliography(in: saved)?.path == bibURL.standardizedFileURL.path,
               "The link to the .bib is saved inside the manuscript")
-        let text = try ManuscriptDocument.decode(saved, using: MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen)))
+        let text = try ManuscriptDocument.decode(saved, using: MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen)))
         check(text.length == 0, "And the text alongside it")
 
         // Reopening follows the saved link.
@@ -100,7 +100,7 @@ struct ManuscriptFileChecks {
         let older = try ManuscriptDocument.encode(NSAttributedString(string: "Hello"))
         check(ManuscriptDocument.bibliography(in: older) == nil, "An older manuscript opens with no bibliography")
         let linked = try ManuscriptDocument.linking(older, to: nil)
-        check(try ManuscriptDocument.decode(linked, using: MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet(theme: .screen, manuscript: .screen))).string == "Hello",
+        check(try ManuscriptDocument.decode(linked, using: MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen))).string == "Hello",
               "Relinking leaves the text alone")
 
         // A new window shows its document, as DocumentGroup mounts it.

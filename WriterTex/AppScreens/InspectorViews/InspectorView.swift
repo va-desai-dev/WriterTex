@@ -9,23 +9,24 @@ import SwiftUI
 
 
 enum WritingInspectorSubtabs: String, CaseIterable, Identifiable {
-    case citations, crossRef
+    case citations, crossRef, styles
     var id: String { rawValue }
     var title: String {
         switch self {
-            case .citations: return "References"
+            case .citations: return String(localized: "References")
             case .crossRef: return "CrossRef"
+            case .styles: return String(localized: "Styles")
         }
     }
     var icon: String {
         switch self {
             case .citations: return "quote.bubble"
             case .crossRef: return "network"
+            case .styles: return "swatchpalette.fill"
         }
     }
-    var nsImage: NSImage? { NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
+    var nsImage: NSImage? { NSImage(systemSymbolName: icon, accessibilityDescription: nil)}
 }
-
 
 
 struct WritingInspector: View {
@@ -33,11 +34,20 @@ struct WritingInspector: View {
     @ObservedObject var file: ManuscriptFile
     @Binding var subselection: WritingInspectorSubtabs
     @State private var createError: String?
+    let undoManager: UndoManager?
+    let editor: EditorSession
 
-    init(session: ManuscriptSession, subselection: Binding<WritingInspectorSubtabs>) {
+
+    init(
+        session: ManuscriptSession,
+        subselection: Binding<WritingInspectorSubtabs>,
+        undoManager: UndoManager?,
+        editor: EditorSession) {
         self.session = session
         file = session.file
         _subselection = subselection
+        self.undoManager = undoManager
+        self.editor = editor
     }
 
     var body: some View {
@@ -59,18 +69,19 @@ struct WritingInspector: View {
                         }
                         BibliographyInspector(
                             library: session.bibliography,
+                            manuscript: session.editor,
                             onChooseFile: session.bibliography.chooseOtherFile,
                             onCreateFile: createBibliography
                         )
                     }
                 case .crossRef:
                     CrossrefSearchTab(citationDestination: session.bibliography.fileURL)
-            }
-        }
-        .paneBar(.top) {
-            PaneBar {
-                FillingTabStrip(accessibilityLabel: "Writing Inspector Tabs", tabs: WritingInspectorSubtabs.allCases,
-                                selection: $subselection, title: \.rawValue) { .image($0.nsImage) }
+                case .styles:
+                    StylingInspector(
+                        undoManager: undoManager,
+                        session: session,
+                        editor: editor
+                    )
             }
         }
         .alert("Couldn’t Create Bibliography", isPresented: Binding(

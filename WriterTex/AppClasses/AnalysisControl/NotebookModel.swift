@@ -2,18 +2,26 @@ import Foundation
 import Observation
 
 /// Owns one notebook window's analysis: its steps, the datasets they read, and
-/// the results they have produced so far.
+/// the outputs they have produced.
 ///
 /// Steps and datasets are document content: each change is written through to
 /// the `.wrstatx` file and registered with Undo, which marks it edited.
-/// Results are session values and are never saved, because a number saved
-/// next to data that has since moved on is worse than no number at all.
+///
+/// Outputs are document content too, but a record rather than an edit: a step
+/// runs once, its output is saved as it ran, and running can't be undone, so a
+/// result can't be quietly taken back. Analysing changed data is a new step.
+/// An output that no longer matches its data says so (`staleness(of:)`)
+/// instead of being redrawn. Failures are session values: a step that failed
+/// can run again.
 @Observable
 final class NotebookModel {
 
 
     private(set) var steps: [AnalysisStep] = []
-    private(set) var results: [UUID: AnalysisResult] = [:]
+    /// Each run step's output, by step.
+    private(set) var outputs: [UUID: AnalysisOutput] = [:]
+    /// The results inside `outputs`, for the report and the manuscript.
+    var results: [UUID: AnalysisResult] { self.outputs.mapValues(\.result) }
     private(set) var failures: [UUID: String] = [:]
     private(set) var runningSteps: Set<UUID> = []
     /// File names of the datasets inside the notebook.
@@ -32,10 +40,9 @@ final class NotebookModel {
 
     /// Cell text that counts as missing rather than unusable, for every step.
     ///
-    /// Every result in the notebook was computed under some vocabulary, so
-    /// changing it invalidates all of them at once. Rather than leave stale
-    /// numbers on screen labelled as current, the steps that have already run
-    /// are run again.
+    /// Each output keeps the codes it ran under, so changing them marks the
+    /// outputs computed under other codes rather than recomputing them. Steps
+    /// that failed are tried again, since the new codes may be what they lacked.
     private(set) var missingCodes: [String] = ["NA"]
 
     func setMissingCodes(_ codes: [String]) {
@@ -49,8 +56,11 @@ final class NotebookModel {
     private let file: NotebookFile
     /// The window's, so each change marks the notebook edited.
     @ObservationIgnored weak var undoManager: UndoManager?
+    @ObservationIgnored private var datasets: [String: CSVDataset] = [:]
     private var headerCache: [String: [String]] = [:]
     private var levelCache: [String: [String]] = [:]
+    /// The fingerprint of each dataset as it stands, worked out with its types.
+    private var fingerprints: [String: String] = [:]
     @ObservationIgnored private var rerun: Task<Void, Never>?
     @ObservationIgnored private var inference: [String: Task<Void, Never>] = [:]
 
@@ -74,17 +84,25 @@ final class NotebookModel {
             self.inference[name] = Task {
                 let data = self.file.package.datasets[name]
                 let codes = Set(self.missingCodes)
-                let types = await Task.detached(priority: .utility) {
-                    data.flatMap { String(data: $0, encoding: .utf8) }.map { CSVEngine.parse($0).inferredTypes(missingCodes: codes) }
+                let read = await Task.detached(priority: .utility) {
+                    data.flatMap { String(data: $0, encoding: .utf8) }.map { text in
+                        let table = CSVEngine.parse(text)
+                        return (types: table.inferredTypes(missingCodes: codes),
+                                fingerprint: CSVAnalysisSnapshot.fingerprint(of: table))
+                    }
                 }.value
                 guard !Task.isCancelled else { return }
+                let types = read?.types
                 self.inferredTypes[name] = types
+                self.fingerprints[name] = read?.fingerprint
+                self.datasets[name]?.inferredTypes = types ?? [:]
                 self.inference[name] = nil
             }
         }
     }
 
-    /// Waits for type inference in flight, for callers that read types next.
+    /// Waits for type inference in flight, for callers that read types, or
+    /// staleness, next.
     func typesInferred() async {
         while let task = self.inference.values.first { await task.value }
     }
@@ -106,9 +124,14 @@ final class NotebookModel {
 
     private func sync() {
         self.steps = self.file.package.notebook.steps
+        let outputs = Dictionary(self.file.package.outputs.map { ($0.stepID, $0) }) { first, _ in first }
+        if outputs != self.outputs { self.outputs = outputs }
         self.missingCodes = self.file.package.notebook.missingCodes
         self.columnTypes = self.file.package.notebook.columnTypes
         self.availableDatasets = self.file.package.datasetNames
+        for (name, dataset) in datasets {
+            dataset.columnTypes = columnTypes[name] ?? [:]
+        }
     }
 
     // MARK: Input
@@ -122,20 +145,30 @@ final class NotebookModel {
     }
 
     private func readDataset(_ name: String) async throws -> CSVAnalysisSnapshot {
-        guard let data = self.file.package.datasets[name] else {
+        try await dataset(for: name).analysisSnapshot()
+    }
+
+    /// Parsed once per open dataset, retained independently of its table view.
+    func dataset(for name: String) async throws -> CSVDataset {
+        if let cached = datasets[name] { return cached }
+        guard let data = file.package.datasets[name] else {
             throw CSVAnalysisError.datasetUnavailable("“\(name)” is no longer in this notebook.")
         }
         let table = try await Self.parse(data, named: name)
-        return CSVAnalysisSnapshot(table: table, sourceRows: Array(table.rows.indices),
-                                   columnTypes: (self.inferredTypes[name] ?? [:]).merging(self.columnTypes[name] ?? [:]) { $1 })
+        // Parsing suspends: an edit, removal or another reader may have won.
+        if let cached = datasets[name] { return cached }
+        guard file.package.datasets[name] == data else { return try await dataset(for: name) }
+        let dataset = CSVDataset(table)
+        dataset.columnTypes = columnTypes[name] ?? [:]
+        dataset.inferredTypes = inferredTypes[name] ?? [:]
+        dataset.apply(arrangements[name] ?? CSVArrangement.Rules())
+        dataset.onEdit = { [weak self] table in self?.updateDataset(name, to: table) }
+        datasets[name] = dataset
+        return dataset
     }
 
-    /// A dataset's table, for showing it in the grid.
     func table(for name: String) async throws -> CSVTable {
-        guard let data = self.file.package.datasets[name] else {
-            throw CSVAnalysisError.datasetUnavailable("“\(name)” is no longer in this notebook.")
-        }
-        return try await Self.parse(data, named: name)
+        try await dataset(for: name).table
     }
 
     private static func parse(_ data: Data, named name: String) async throws -> CSVTable {
@@ -220,11 +253,28 @@ final class NotebookModel {
         return candidate(index)
     }
 
+    /// A copy of `name` beside it, with its variable types, as Finder names
+    /// one: "survey.csv" → "survey copy.csv". Sort and filters stay behind, so
+    /// the copy opens showing every case. Returns the copy's name, or nil when
+    /// the notebook is full.
+    @discardableResult
+    func duplicateDataset(_ name: String) -> String? {
+        guard let data = self.file.package.datasets[name],
+              self.availableDatasets.count < NotebookPackage.datasetLimit else { return nil }
+        let url = URL(fileURLWithPath: name)
+        let copy = Self.uniqueFileName(url.deletingPathExtension().lastPathComponent + " copy." + url.pathExtension,
+                                       avoiding: Set(self.availableDatasets))
+        let types = self.file.package.notebook.columnTypes[name].map { [copy: $0] } ?? [:]
+        self.addDatasets([copy: data], types: types, action: "Duplicate Dataset")
+        return copy
+    }
+
     /// `types` puts back the variable types of datasets being restored by Undo.
     private func addDatasets(_ added: [String: Data],
-                             types: [String: [Int: CSVArrangement.VariableFlag]] = [:]) {
+                             types: [String: [Int: CSVArrangement.VariableFlag]] = [:],
+                             action: String? = nil) {
         let names = Array(added.keys)
-        self.change(added.count == 1 ? "Import Dataset" : "Import Datasets", undo: { $0.removeDatasets(names) }) {
+        self.change(action ?? (added.count == 1 ? "Import Dataset" : "Import Datasets"), undo: { $0.removeDatasets(names) }) {
             $0.datasets.merge(added) { _, new in new }
             $0.notebook.columnTypes.merge(types) { _, new in new }
         }
@@ -238,7 +288,10 @@ final class NotebookModel {
         guard !removed.isEmpty else { return }
         let types = self.file.package.notebook.columnTypes.filter { names.contains($0.key) }
         self.forget(names)
-        for name in names { self.arrangements[name] = nil }
+        for name in names {
+            self.arrangements[name] = nil
+            self.datasets.removeValue(forKey: name)?.onEdit = nil
+        }
         self.change(removed.count == 1 ? "Remove Dataset" : "Remove Datasets", undo: { $0.addDatasets(removed, types: types) }) {
             for name in names {
                 $0.datasets[name] = nil
@@ -263,6 +316,7 @@ final class NotebookModel {
         var rules = self.arrangements[name] ?? CSVArrangement.Rules()
         rules.set(column: column, direction: direction, filter: filter)
         self.arrangements[name] = rules == CSVArrangement.Rules() ? nil : rules
+        datasets[name]?.apply(rules)
     }
 
     /// Edits made in the grid, written back as CSV.
@@ -270,7 +324,7 @@ final class NotebookModel {
         guard let previous = self.file.package.datasets[name] else { return }
         let data = Data(CSVEngine.generate(from: table).utf8)
         guard data != previous else { return }
-        self.setDataset(name, data)
+        self.setDataset(name, data, table: table)
     }
 
     /// A blank case at `row`, every cell empty.
@@ -402,13 +456,13 @@ final class NotebookModel {
             notebook.columnTypes[name] = moved.isEmpty ? nil : moved
         }
         let rules = self.arrangements[name]?.mappingColumns(position)
-        self.setDataset(name, Data(CSVEngine.generate(from: table).utf8), notebook: notebook, rules: rules, action: action)
+        self.setDataset(name, Data(CSVEngine.generate(from: table).utf8), table: table, notebook: notebook, rules: rules, action: action)
         self.datasetRevision += 1
     }
 
     /// `notebook` replaces the steps and variable types along with the bytes,
     /// and `rules` the arrangement, for edits that move columns out from under them.
-    private func setDataset(_ name: String, _ data: Data, notebook: AnalysisNotebookFile? = nil,
+    private func setDataset(_ name: String, _ data: Data, table: CSVTable? = nil, notebook: AnalysisNotebookFile? = nil,
                             rules: CSVArrangement.Rules? = nil, action: String = "Edit Dataset") {
         guard let previous = self.file.package.datasets[name] else { return }
         let previousNotebook = notebook.map { _ in self.file.package.notebook }
@@ -424,6 +478,14 @@ final class NotebookModel {
         // Rules aren't undoable on their own, but they ride along with a
         // reshape so undoing it puts each one back on its column.
         if notebook != nil { self.arrangements[name] = rules }
+        if let dataset = datasets[name] {
+            let replacement = table ?? CSVEngine.parse(String(decoding: data, as: UTF8.self))
+            // A native edit has already changed this object; undo and reshapes haven't.
+            if dataset.table.columns != replacement.columns || dataset.table.rows != replacement.rows {
+                dataset.replace(with: replacement)
+            }
+            dataset.apply(arrangements[name] ?? CSVArrangement.Rules())
+        }
     }
 
     private func forget(_ names: [String]) {
@@ -439,51 +501,118 @@ final class NotebookModel {
         Task { await self.run(step) }
     }
 
+    /// Takes the step out along with its output, as one edit that Undo puts back.
     func remove(_ id: UUID) {
         guard let index = self.steps.firstIndex(where: { $0.id == id }) else { return }
         let step = self.steps[index]
-        self.results[id] = nil
+        let output = self.file.package.outputs.firstIndex { $0.stepID == id }.map { ($0, self.file.package.outputs[$0]) }
         self.failures[id] = nil
-        self.change("Remove Step", undo: { $0.insert(step, at: index) }) { $0.notebook.steps.remove(at: index) }
+        self.change(output == nil ? "Remove Step" : "Remove Step and Output",
+                    undo: { $0.insert(step, at: index, output: output) }) {
+            $0.notebook.steps.remove(at: index)
+            if let output { $0.outputs.remove(at: output.0) }
+        }
     }
 
-    private func insert(_ step: AnalysisStep, at index: Int) {
+    private func insert(_ step: AnalysisStep, at index: Int, output: (Int, AnalysisOutput)? = nil) {
         self.change("Add Step", undo: { $0.remove(step.id) }) {
             $0.notebook.steps.insert(step, at: min(index, $0.notebook.steps.count))
+            if let output { $0.outputs.insert(output.1, at: min(output.0, $0.outputs.count)) }
         }
     }
 
     // MARK: Running
 
+    /// Whether `step` can run: it hasn't produced an output yet.
+    func canRun(_ step: AnalysisStep) -> Bool {
+        self.outputs[step.id] == nil && !self.runningSteps.contains(step.id)
+    }
+
+    /// Runs a step that hasn't run, and keeps its output. A step that has an
+    /// output is left alone: to analyse the data as it is now, add a new step.
     func run(_ step: AnalysisStep) async {
+        guard self.canRun(step) else { return }
         self.runningSteps.insert(step.id)
         defer { self.runningSteps.remove(step.id) }
         self.failures[step.id] = nil
         do {
             let snapshot = try await self.snapshot(for: step)
-            let codes = Set(self.missingCodes)
+            let codes = self.missingCodes
             let result = try await Task.detached(priority: .userInitiated) {
-                try AnalysisKernel.run(step, on: snapshot, missingCodes: codes)
+                try AnalysisKernel.run(step, on: snapshot, missingCodes: Set(codes))
             }.value
-            self.results[step.id] = result
+            // The step may have gone while it ran.
+            guard self.steps.contains(where: { $0.id == step.id }), self.outputs[step.id] == nil else { return }
+            self.record(AnalysisOutput(step: step, result: result, missingCodes: codes, kernelVersion: AnalysisKernel.version))
         } catch is CancellationError {
         } catch {
-            self.results[step.id] = nil
             self.failures[step.id] = error.localizedDescription
         }
     }
 
-    func runAll() async {
-        for step in self.steps { await self.run(step) }
+    /// A copy of a step that has run, added at the end and run against the
+    /// data as it is now. The original and its output stay where they are.
+    func runAgainAsNewStep(_ step: AnalysisStep) {
+        guard let current = self.steps.first(where: { $0.id == step.id }) else { return }
+        var copy = current
+        copy.id = UUID()
+        self.add(copy)
     }
 
-    /// Steps that have produced a result or an error already. A step never run
-    /// stays that way — recomputing the vocabulary is not a reason to start it.
+    /// Every step that hasn't produced an output yet.
+    func runAll() async {
+        for step in self.steps where self.outputs[step.id] == nil { await self.run(step) }
+    }
+
+    /// Steps that failed already. A step never run stays that way — recomputing
+    /// the vocabulary is not a reason to start it.
     private func rerunComputedSteps() async {
-        for step in self.steps where self.results[step.id] != nil || self.failures[step.id] != nil {
+        for step in self.steps where self.failures[step.id] != nil {
             if Task.isCancelled { return }
             await self.run(step)
         }
+    }
+
+    /// Adds an output to the notebook, past the reach of Undo.
+    ///
+    /// SwiftUI marks a document edited, and saves it, only when an undo action is
+    /// registered, so one is, in a group of its own, and then the whole history
+    /// is cleared. Clearing all of it, not just this action, is what keeps the
+    /// output: undoing an edit from before the run would otherwise count the
+    /// document back down to unedited while the output is still unsaved.
+    private func record(_ output: AnalysisOutput) {
+        self.file.package.outputs.append(output)
+        self.sync()
+        guard let undoManager else { return }
+        undoManager.beginUndoGrouping()
+        undoManager.registerUndo(withTarget: self) { _ in }
+        undoManager.setActionName("Run Step")
+        undoManager.endUndoGrouping()
+        if undoManager.groupingLevel == 0 {
+            undoManager.removeAllActions()
+        } else {
+            // Inside an event's group: clear once that group has closed.
+            DispatchQueue.main.async { undoManager.removeAllActions() }
+        }
+    }
+
+    /// Why an output no longer describes the notebook as it stands, or nothing
+    /// when it still does. The output itself never changes.
+    func staleness(of output: AnalysisOutput) -> [String] {
+        var reasons: [String] = []
+        let dataset = output.result.input.dataset
+        if !self.availableDatasets.contains(dataset) {
+            reasons.append(String(localized: "“\(dataset)” is no longer in the notebook."))
+        } else if let current = self.fingerprints[dataset], current != output.result.input.fingerprint {
+            reasons.append(String(localized: "“\(dataset)” has changed since this ran."))
+        }
+        if output.missingCodes != self.missingCodes {
+            reasons.append(String(localized: "The missing values have changed since this ran."))
+        }
+        if output.kernelVersion != AnalysisKernel.version {
+            reasons.append(String(localized: "Computed by an earlier version of WriterTex."))
+        }
+        return reasons
     }
 
     var success: Bool {

@@ -71,8 +71,6 @@ nonisolated enum LeastSquares {
         return Fit(coefficients: coefficients, covariance: inverse)
     }
 
-    /// `(XᵀX)⁻¹` by way of `X = QR`, so `(XᵀX)⁻¹ = R⁻¹R⁻ᵀ` and `XᵀX` is never
-    /// formed.
     private static func inverseCrossProduct(
         design: [Double],
         observations: Int,

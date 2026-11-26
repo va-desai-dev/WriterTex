@@ -19,6 +19,12 @@ nonisolated struct ManuscriptDocument: Codable {
         let attachmentBounds: CGRect?
         /// Kept here rather than in the RTFD; see `encode`. Absent in older files.
         var link: String? = nil
+        /// The family the author chose, by name. Absent for the style's own and in older files.
+        var font: String? = nil
+        var fontSize: CGFloat? = nil
+        var alignment: Int? = nil
+        /// The color the author chose, as a `#RRGGBBAA` code. Absent for the role's own and in older files.
+        var color: String? = nil
     }
 
     struct Block: Codable {
@@ -33,35 +39,67 @@ nonisolated struct ManuscriptDocument: Codable {
     let lists: [List]
     /// Absent in files written before manuscripts chose their own .bib.
     var bibliography: BibliographyLink? = nil
+    /// Absent in files written before manuscripts chose their own page colors.
+    var page: PageColors? = nil
+    /// Absent in files written before manuscripts redefined their own styles.
+    var styles: DocumentStyles? = nil
 
     /// The bibliography a saved manuscript links to, without decoding its text.
     static func bibliography(in data: Data) -> BibliographyLink? {
-        guard data.starts(with: Data("bplist".utf8)) else { return nil }
-        return (try? PropertyListDecoder().decode(Linked.self, from: data))?.bibliography
+        metadata(in: data)?.bibliography
     }
 
-    /// `data`, an encoded manuscript, linked to `bibliography` instead.
-    static func linking(_ data: Data, to bibliography: BibliographyLink?) throws -> Data {
+    /// The page colors a saved manuscript chose, without decoding its text.
+    static func pageColors(in data: Data) -> PageColors? {
+        metadata(in: data)?.page
+    }
+
+    /// The paragraph styles a saved manuscript redefined, without decoding its text.
+    static func styles(in data: Data) -> DocumentStyles? {
+        metadata(in: data)?.styles
+    }
+
+    /// `data`, an encoded manuscript, linked to `bibliography` and drawn in
+    /// `page` and `styles` instead. Defaults are left out of the file.
+    static func linking(_ data: Data, to bibliography: BibliographyLink?, page: PageColors, styles: DocumentStyles) throws -> Data {
         var saved = try PropertyListDecoder().decode(Self.self, from: data)
         saved.bibliography = bibliography
+        saved.page = page.isEmpty ? nil : page
+        saved.styles = styles.isEmpty ? nil : styles
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return try encoder.encode(saved)
     }
 
-    /// Only the link, so reading it skips the text runs.
-    private struct Linked: Decodable { let bibliography: BibliographyLink? }
+    private static func metadata(in data: Data) -> Metadata? {
+        guard data.starts(with: Data("bplist".utf8)) else { return nil }
+        return try? PropertyListDecoder().decode(Metadata.self, from: data)
+    }
+
+    /// Only the document-level fields, so reading them skips the text runs.
+    private struct Metadata: Decodable {
+        let bibliography: BibliographyLink?
+        let page: PageColors?
+        let styles: DocumentStyles?
+    }
 
     /// WriterTex rich text on a pasteboard: an encoded manuscript, so styles,
     /// tables and images survive between editors.
     static let pasteboardType = NSPasteboard.PasteboardType("com.writertex.rich-text")
 
     /// Puts `text` on `pasteboard` for any app: WriterTex rich text, RTF in the
-    /// receiving document's own text color, and `plain`.
+    /// receiving document's own text color except where the author chose one,
+    /// and `plain`.
     @MainActor static func write(_ text: NSAttributedString, plain: String, to pasteboard: NSPasteboard) throws {
         let data = try encode(text)
         let foreign = NSMutableAttributedString(attributedString: text)
         foreign.removeAttribute(.foregroundColor, range: NSRange(location: 0, length: foreign.length))
+        // The author's own colors are content, so they travel; role colors don't.
+        text.enumerateAttribute(.manuscriptColor, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let color = (value as? String).flatMap({ NSColor.sRGB(colorCode: $0) }) {
+                foreign.addAttribute(.foregroundColor, value: color, range: range)
+            }
+        }
         let rtf = try foreign.data(from: NSRange(location: 0, length: foreign.length),
                                    documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
         pasteboard.clearContents()
@@ -119,7 +157,11 @@ nonisolated struct ManuscriptDocument: Codable {
                             heading: attributes[.markdownHeading] as? Int,
                             inline: attributes[.markdownInline] as? Int,
                             span: attributes[.markdownSpan] as? String, blocks: ids, lists: listIDs,
-                            attachmentBounds: attachment?.bounds, link: Self.storedLink(attributes[.link])))
+                            attachmentBounds: attachment?.bounds, link: Self.storedLink(attributes[.link]),
+                            font: attributes[.manuscriptFont] as? String,
+                            fontSize: attributes[.manuscriptFontSize] as? CGFloat,
+                            alignment: attributes[.manuscriptAlignment] as? Int,
+                            color: attributes[.manuscriptColor] as? String))
         }
         let data = try native.data(from: NSRange(location: 0, length: native.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
         let encoder = PropertyListEncoder()
@@ -165,13 +207,21 @@ nonisolated struct ManuscriptDocument: Codable {
             if let heading = run.heading { text.addAttribute(.markdownHeading, value: heading, range: range) }
             if let span = run.span, !span.hasPrefix("source:") { text.addAttribute(.markdownSpan, value: span, range: range) }
             if let link = run.link { text.addAttribute(.link, value: (URL(string: link) as Any?) ?? link, range: range) }
-            text.enumerateAttribute(.attachment, in: range) { value, _, _ in
+            if let alignment = run.alignment { text.addAttribute(.manuscriptAlignment, value: alignment, range: range) }
+            if let size = run.fontSize { text.addAttribute(.manuscriptFontSize, value: size, range: range) }
+            if let font = run.font { text.addAttribute(.manuscriptFont, value: font, range: range) }
+            if let color = run.color { text.addAttribute(.manuscriptColor, value: color, range: range) }
+            text.enumerateAttribute(.attachment, in: range) { value, subrange, _ in
                 guard let attachment = value as? NSTextAttachment else { return }
                 if attachment.image == nil {
                     attachment.image = attachment.fileWrapper?.regularFileContents.flatMap(NSImage.init(data:))
                         ?? (attachment.attachmentCell as? NSCell)?.image
                 }
-                if let bounds = run.attachmentBounds { attachment.bounds = bounds }
+                let figure = ManuscriptFigureAttachment()
+                figure.fileWrapper = attachment.fileWrapper
+                figure.image = attachment.image
+                figure.bounds = run.attachmentBounds ?? attachment.bounds
+                text.addAttribute(.attachment, value: figure, range: subrange)
             }
             text.enumerateAttribute(.paragraphStyle, in: range) { value, subrange, _ in
                 let paragraph = (value as? NSParagraphStyle ?? document.style.bodyParagraphStyle).mutableCopy() as! NSMutableParagraphStyle

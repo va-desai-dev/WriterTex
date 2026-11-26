@@ -52,9 +52,9 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .apa: "APA 7th Edition"
-        case .mla: "MLA 9th Edition"
-        case .chicago: "Chicago 17th (Author-Date)"
+        case .apa: String(localized: "APA 7th Edition", comment: "Publication manual.")
+        case .mla: String(localized: "MLA 9th Edition", comment: "Publication manual.")
+        case .chicago: String(localized: "Chicago 17th (Author-Date)", comment: "Publication manual.")
         }
     }
 
@@ -163,8 +163,7 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
                              citations: ManuscriptCitationSource?) -> (Data, [String]) {
         let paper = NSPrintInfo.shared.paperSize
         let content = CGRect(x: margin, y: margin, width: paper.width - 2 * margin, height: paper.height - 2 * margin)
-        let style = MarkdownStyleSheet(theme: .print, manuscript: settings.style,
-                                       codeBackground: NSColor(white: 0.94, alpha: 1))
+        let style = MarkdownStyleSheet.export(settings.style, codeBackground: NSColor(white: 0.94, alpha: 1))
         let (text, missing) = manuscriptText(source, baseURL: baseURL, style: style, settings: settings, citations: citations)
         let all = NSRange(location: 0, length: text.length)
         text.removeAttribute(.link, range: all)

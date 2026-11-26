@@ -156,7 +156,8 @@ struct MarkdownRichTextIntegrationChecks {
         view.setSelectedRange(NSRange(location: 0, length: 20))
         view.scrollRangeToVisible(view.selectedRange())
         await settle()
-        check((view.enclosingScrollView?.contentView.bounds.minY ?? 1) == 0, "Native selection reveal returns to the document start")
+        check((view.enclosingScrollView?.contentView.bounds.minY ?? 1) == -(view.enclosingScrollView?.contentInsets.top ?? 0),
+              "Native selection reveal returns to the document start, below the top inset")
         check(model.outline == largeOutline, "Layout and selection leave the document untouched")
         for _ in 0..<6 {
             let cellText = (view.string as NSString).range(of: "Some longer")

@@ -40,7 +40,10 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
     func snapshot(contentType: UTType) throws -> Data {
         let text = try editor?.documentContents() ?? contents
         guard !text.isEmpty else { return text }
-        return try ManuscriptDocument.linking(text, to: bibliography)
+        // Without an editor, the colors and styles the window opened with are kept.
+        let page = editor?.pageColors ?? ManuscriptDocument.pageColors(in: contents) ?? PageColors()
+        let styles = editor?.styles ?? ManuscriptDocument.styles(in: contents) ?? DocumentStyles()
+        return try ManuscriptDocument.linking(text, to: bibliography, page: page, styles: styles)
     }
 
     nonisolated func fileWrapper(snapshot: Data, configuration: WriteConfiguration) throws -> FileWrapper {
@@ -140,7 +143,7 @@ final class ManuscriptSession {
     var title: String { Self.name(editor.selectedFile) }
 
     private static func name(_ url: URL?) -> String {
-        url?.deletingPathExtension().lastPathComponent ?? "Untitled"
+        url?.deletingPathExtension().lastPathComponent ?? String(localized: "Untitled")
     }
 
     /// A new .bib at `url`, chosen in a save panel, linked as this manuscript's.
@@ -160,6 +163,77 @@ final class ManuscriptSession {
     func close() {
         if let citeTexTargetID { CiteTexTargets.shared.unregister(citeTexTargetID) }
         citeTexTargetID = nil
+    }
+}
+
+struct FlattenedHeading: Identifiable, Equatable {
+    let id: Int
+    let heading: DecodedHeading
+    let depth: Int
+    let hasChildren: Bool
+    let isExpanded: Bool
+}
+
+struct HeadingNode: Identifiable, Equatable {
+    let id: Int
+    let heading: DecodedHeading
+    var children: [HeadingNode]?
+
+    static func buildTree(from flatHeadings: [DecodedHeading]) -> [HeadingNode] {
+        var rootNodes: [HeadingNode] = []
+        var stack: [HeadingNode] = []
+
+        for heading in flatHeadings {
+            let newNode = HeadingNode(id: heading.id, heading: heading, children: nil)
+
+            while let last = stack.last, last.heading.level >= heading.level {
+                let completed = stack.removeLast()
+                appendNode(completed, to: &stack, roots: &rootNodes)
+            }
+
+            stack.append(newNode)
+        }
+
+        while let completed = stack.popLast() {
+            appendNode(completed, to: &stack, roots: &rootNodes)
+        }
+
+        return rootNodes
+    }
+
+    private static func appendNode(_ node: HeadingNode, to stack: inout [HeadingNode], roots: inout [HeadingNode]) {
+        if var parent = stack.popLast() {
+            var kids = parent.children ?? []
+            kids.append(node)
+            parent.children = kids
+            stack.append(parent)
+        } else {
+            roots.append(node)
+        }
+    }
+
+    static func flatten(_ nodes: [HeadingNode], collapsedIDs: Set<Int>, depth: Int = 0) -> [FlattenedHeading] {
+        var result: [FlattenedHeading] = []
+        for node in nodes {
+            let children = node.children ?? []
+            let hasChildren = !children.isEmpty
+            let isExpanded = !collapsedIDs.contains(node.id)
+
+            result.append(
+                FlattenedHeading(
+                    id: node.id,
+                    heading: node.heading,
+                    depth: depth,
+                    hasChildren: hasChildren,
+                    isExpanded: isExpanded
+                )
+            )
+
+            if hasChildren && isExpanded {
+                result.append(contentsOf: flatten(children, collapsedIDs: collapsedIDs, depth: depth + 1))
+            }
+        }
+        return result
     }
 }
 
