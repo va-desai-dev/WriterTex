@@ -180,9 +180,9 @@ enum StyleDownloadError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .rateLimited: "GitHub is limiting requests right now. Try again in a few minutes."
-        case .notFound: "That style is no longer in the CSL repository."
-        case .http(let status): "The CSL repository couldn’t be reached (HTTP \(status))."
+        case .rateLimited: String(localized: "GitHub is limiting requests right now. Try again in a few minutes.")
+        case .notFound: String(localized: "That style is no longer in the CSL repository.")
+        case .http(let status): String(localized: "The CSL repository couldn’t be reached (HTTP \(status)).")
         }
     }
 }

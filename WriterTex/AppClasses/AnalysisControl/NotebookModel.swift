@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Observation
 
 /// Owns one notebook window's analysis: its steps, the datasets they read, and
@@ -139,7 +140,7 @@ final class NotebookModel {
     /// The table a step reads: one of the notebook's datasets, picked in the composer.
     private func snapshot(for step: AnalysisStep) async throws -> CSVAnalysisSnapshot {
         guard !step.dataset.isEmpty else {
-            throw CSVAnalysisError.datasetUnavailable("Choose a table for this step.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "Choose a table for this step."))
         }
         return try await self.readDataset(step.dataset)
     }
@@ -152,7 +153,7 @@ final class NotebookModel {
     func dataset(for name: String) async throws -> CSVDataset {
         if let cached = datasets[name] { return cached }
         guard let data = file.package.datasets[name] else {
-            throw CSVAnalysisError.datasetUnavailable("“\(name)” is no longer in this notebook.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "“\(name)” is no longer in this notebook."))
         }
         let table = try await Self.parse(data, named: name)
         // Parsing suspends: an edit, removal or another reader may have won.
@@ -173,11 +174,11 @@ final class NotebookModel {
 
     private static func parse(_ data: Data, named name: String) async throws -> CSVTable {
         guard let text = String(data: data, encoding: .utf8) else {
-            throw CSVAnalysisError.datasetUnavailable("“\(name)” is not UTF-8 text.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "“\(name)” is not UTF-8 text."))
         }
         let table = await Task.detached(priority: .userInitiated) { CSVEngine.parse(text) }.value
         guard !table.isEmpty else {
-            throw CSVAnalysisError.datasetUnavailable("“\(name)” has no header row to read.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "“\(name)” has no header row to read."))
         }
         return table
     }
@@ -221,12 +222,12 @@ final class NotebookModel {
             do {
                 let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
                 guard data.count <= NotebookPackage.datasetByteLimit else {
-                    throw CSVAnalysisError.datasetUnavailable("larger than the \(NotebookPackage.datasetByteLimit >> 20) MB limit")
+                    throw CSVAnalysisError.datasetUnavailable(String(localized: "larger than the \(NotebookPackage.datasetByteLimit >> 20) MB limit"))
                 }
                 _ = try await Self.parse(data, named: name)
                 let taken = Set(self.availableDatasets).union(added.keys)
                 guard taken.count < NotebookPackage.datasetLimit else {
-                    throw CSVAnalysisError.datasetUnavailable("a notebook holds at most \(NotebookPackage.datasetLimit) datasets")
+                    throw CSVAnalysisError.datasetUnavailable(String(localized: "a notebook holds at most \(NotebookPackage.datasetLimit) datasets"))
                 }
                 var fileName = Self.uniqueFileName(name, avoiding: taken)
                 if !NotebookPackage.isDatasetName(fileName) { fileName = (fileName as NSString).deletingPathExtension + ".csv" }
@@ -586,7 +587,7 @@ final class NotebookModel {
         guard let undoManager else { return }
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { _ in }
-        undoManager.setActionName("Run Step")
+        undoManager.setActionName(String(localized: "Run Step"))
         undoManager.endUndoGrouping()
         if undoManager.groupingLevel == 0 {
             undoManager.removeAllActions()
@@ -628,13 +629,13 @@ final class NotebookModel {
     /// inside the saved package at `notebookURL`.
     func rScript(notebookURL: URL?) throws -> String {
         guard let notebookURL else {
-            throw CSVAnalysisError.datasetUnavailable("Save the notebook first, so the script has datasets to read.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "Save the notebook first, so the script has datasets to read."))
         }
         guard !self.steps.isEmpty else {
-            throw CSVAnalysisError.datasetUnavailable("Add a step before writing a script.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "Add a step before writing a script."))
         }
         guard !self.steps.contains(where: \.dataset.isEmpty) else {
-            throw CSVAnalysisError.datasetUnavailable("Choose a table for every step before writing a script.")
+            throw CSVAnalysisError.datasetUnavailable(String(localized: "Choose a table for every step before writing a script."))
         }
         // Each distinct dataset becomes one data frame.
         var sources: [String: NotebookScript.Source] = [:]
@@ -701,4 +702,17 @@ final class NotebookModel {
             return false
         }
     }
+}
+
+extension FocusedValues {
+    /// The key window's editor, so menu-bar commands act on that window only.
+    @Entry var notebookSession: NotebookModel?
+    /// The key notebook window's pending analysis, so the Analyze menu can open its composer.
+    @Entry var notebookComposing: Binding<AnalysisOperationKind?>?
+    /// The key notebook window's pending mutation, so the Analyze menu can open its sheet.
+    @Entry var notebookMutating: Binding<DataMutation?>?
+    /// The key notebook window's CSV importer, so the Analyze menu can open it.
+    @Entry var notebookImporting: Binding<Bool>?
+    /// The key notebook window's exports, which need its file's location.
+    @Entry var notebookExporter: NotebookExporter?
 }

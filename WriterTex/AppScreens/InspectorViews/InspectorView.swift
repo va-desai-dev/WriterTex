@@ -94,8 +94,8 @@ struct WritingInspector: View {
 
     private func createBibliography() {
         let panel = NSSavePanel()
-        panel.title = "New Bibliography"
-        panel.message = "This manuscript will cite from the new .bib file."
+        panel.title = String(localized: "New Bibliography")
+        panel.message = String(localized: "This manuscript will cite from the new .bib file.")
         panel.allowedContentTypes = [.bibTeX]
         panel.nameFieldStringValue = "references.bib"
         panel.directoryURL = session.editor.selectedFile?.deletingLastPathComponent()

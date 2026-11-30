@@ -1,19 +1,23 @@
 import AppKit
 import Observation
-
+import SwiftUI
+import Combine
 
 
 /// Presentation state and citation actions; BibLibrary owns file access and captures.
 @MainActor @Observable
 final class BibliographyBrowserModel {
-    var search = ""
+    var search: String = "" {
+        didSet { applyFilter() }
+    }
+
     var selection = Set<String>()
     var pendingRemoval = Set<String>()
     /// The keys the manuscript cites, when the list shows only those; nil shows every entry.
     var citedKeys: Set<String>?
 
     enum Column: Int, CaseIterable {
-        case authors, year, title, venue, key
+        case authors, year, title, venue, key, kind
 
         var title: String {
             switch self {
@@ -21,6 +25,7 @@ final class BibliographyBrowserModel {
             case .year: String(localized: "Year", comment: "Bibliography column header.")
             case .title: String(localized: "Title", comment: "Bibliography column header.")
             case .venue: String(localized: "Journal/Publisher", comment: "Bibliography column header.")
+            case .kind: String(localized: "Type", comment: "Bibliography column header.")
             case .key: String(localized: "Key", comment: "Bibliography column header: the citation key.")
             }
         }
@@ -35,36 +40,55 @@ final class BibliographyBrowserModel {
 
     /// Derived once per document, not per cell: `Citation`'s accessors rebuild
     /// names and dates from its JSON fields on every read.
+
+    private var allRows: [Row] = []
     private(set) var rows: [Row] = []
     private var sortColumn: Column?
     private var sortAscending = true
 
+    private func applyFilter() {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            rows = allRows
+            return
+        }
+        rows = allRows.filter { row in
+            row.cells.contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+
     func load(_ document: BibDocument?) {
-        rows = (document?.entries ?? []).map { entry in
+        allRows = (document?.entries ?? []).map { entry in
             let citation = entry.citation
             return Row(id: entry.id, line: entry.line,
                        cells: [citation.nameClean, citation.year ?? "n.d.", citation.title,
-                               citation.publisher ?? citation.containerTitle ?? "", entry.key])
+                               citation.publisher ?? citation.containerTitle ?? "", entry.key,
+                               entry.entryType])
         }
         sortRows()
+        applyFilter()
     }
 
     func sort(by column: Column, ascending: Bool) {
         sortColumn = column
         sortAscending = ascending
         sortRows()
+        applyFilter()
     }
+
 
     private func sortRows() {
         guard let column = sortColumn?.rawValue else { return }
         let ascending = sortAscending
-        rows.sort { lhs, rhs in
+        allRows.sort { lhs, rhs in
             let order = lhs.cells[column].localizedStandardCompare(rhs.cells[column])
             // Ties keep file order, in either direction.
             if order == .orderedSame { return lhs.line < rhs.line }
             return ascending == (order == .orderedAscending)
         }
     }
+
 
     func entries(in library: BibLibrary) -> [BibEntry] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,6 +121,7 @@ final class BibliographyBrowserModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+
 
     func remove(from library: BibLibrary) {
         library.delete(ids: pendingRemoval)

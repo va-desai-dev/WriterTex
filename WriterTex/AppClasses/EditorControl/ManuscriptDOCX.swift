@@ -103,6 +103,17 @@ import AppKit
             Data(("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" + body).utf8)
         }
 
+        /// Word's run colors have no alpha; composite the editor's ink on paper.
+        static func rgb(_ color: NSColor) -> String? {
+            guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+            let alpha = min(max(rgb.alphaComponent, 0), 1)
+            let opaque = NSColor(srgbRed: rgb.redComponent * alpha + 1 - alpha,
+                                 green: rgb.greenComponent * alpha + 1 - alpha,
+                                 blue: rgb.blueComponent * alpha + 1 - alpha, alpha: 1)
+            guard let code = opaque.sRGBColorCode else { return nil }
+            return String(code.dropFirst().prefix(6))
+        }
+
         static func escape(_ string: String) -> String {
             var output = ""
             for scalar in string.unicodeScalars {
@@ -273,14 +284,29 @@ import AppKit
                     properties += "<w:rFonts w:ascii=\"\(name)\" w:hAnsi=\"\(name)\" w:cs=\"\(name)\" w:eastAsia=\"\(name)\"/>"
                 }
                 let format = CSLFormat(rawValue: attributes[.manuscriptFormat] as? UInt8 ?? 0)
+                if settings.style.keepsEditorFonts, let size = attributes[.manuscriptFontSize] as? CGFloat,
+                   size.isFinite, MarkdownStyleSheet.fontSizeRange.contains(size) {
+                    let halfPoints = Int((size * 2).rounded())
+                    properties += "<w:sz w:val=\"\(halfPoints)\"/><w:szCs w:val=\"\(halfPoints)\"/>"
+                }
+                if let code = attributes[.manuscriptColor] as? String,
+                   let color = NSColor.sRGB(colorCode: code), let rgb = Self.rgb(color) {
+                    properties += "<w:color w:val=\"\(rgb)\"/>"
+                }
                 if inline.contains(.strong) || bold { properties += "<w:b/>" }
+                else if inline.suppressedTraits.contains(.strong) { properties += #"<w:b w:val="0"/>"# }
                 if inline.contains(.emphasis) { properties += "<w:i/>" }
+                else if inline.suppressedTraits.contains(.emphasis) { properties += #"<w:i w:val="0"/>"# }
                 if format.contains(.smallCaps) { properties += "<w:smallCaps/>" }
                 if inline.contains(.strikethrough) { properties += "<w:strike/>" }
-                if inline.contains(.highlight) { properties += #"<w:highlight w:val="yellow"/>"# }
-                if format.contains(.underline) { properties += #"<w:u w:val="single"/>"# }
-                if format.contains(.superscript) { properties += #"<w:vertAlign w:val="superscript"/>"# }
-                else if format.contains(.subscript) { properties += #"<w:vertAlign w:val="subscript"/>"# }
+                if inline.contains(.highlight), !inline.contains(.code),
+                   let fill = attributes[.backgroundColor] as? NSColor, let rgb = Self.rgb(fill) {
+                    properties += "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\(rgb)\"/>"
+                }
+                if format.contains(.underline) || inline.contains(.underline) { properties += #"<w:u w:val="single"/>"# }
+                else if inline.suppressedTraits.contains(.underline) { properties += #"<w:u w:val="none"/>"# }
+                if format.contains(.superscript) || inline.contains(.superScript) { properties += #"<w:vertAlign w:val="superscript"/>"# }
+                else if format.contains(.subscript) || inline.contains(.subScript) { properties += #"<w:vertAlign w:val="subscript"/>"# }
                 let piece = (text.string as NSString).substring(with: subrange)
                 output += "<w:r>" + (properties.isEmpty ? "" : "<w:rPr>\(properties)</w:rPr>") + Self.textElements(piece) + "</w:r>"
             }

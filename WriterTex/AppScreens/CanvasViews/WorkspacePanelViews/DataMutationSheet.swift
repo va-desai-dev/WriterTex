@@ -111,7 +111,7 @@ struct DataMutationSheet: View {
             .font(.caption).foregroundStyle(.secondary)
         if let sample, !formula.isEmpty {
             switch Result(catching: { try DataTransform.compute(formula, in: sample, missingCodes: Set(model.missingCodes)) }) {
-            case .success(let result): preview(result.cells.prefix(8).map { $0.isEmpty ? "blank" : $0 })
+            case .success(let result): preview(result.cells.prefix(8).map { $0.isEmpty ? String(localized: "blank") : $0 })
             case .failure(let failure): Text(failure.localizedDescription).foregroundStyle(.secondary).font(.callout)
             }
         }
@@ -146,7 +146,7 @@ struct DataMutationSheet: View {
                 let recoded = DataTransform.recode(cells, rules: recode, missingCodes: Set(model.missingCodes), keepsUnmatched: intoSame)
                 var seen = Set<String>()
                 let pairs = zip(cells, recoded).filter { seen.insert($0.0).inserted }.prefix(8)
-                preview(pairs.map { "\($0.0.isEmpty ? "blank" : $0.0) → \($0.1.isEmpty ? "blank" : $0.1)" })
+                preview(pairs.map { "\($0.0.isEmpty ? String(localized: "blank") : $0.0) → \($0.1.isEmpty ? String(localized: "blank") : $0.1)" })
             }
         } else {
             ContentUnavailableView("Pick a Variable", systemImage: "arrow.left",

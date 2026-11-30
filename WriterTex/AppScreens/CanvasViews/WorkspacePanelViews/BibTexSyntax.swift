@@ -14,23 +14,56 @@ enum Types: String, Identifiable, CaseIterable, Hashable, Sendable {
 
     var displayName: String {
         switch self {
-            case .article, .book, .booklet, .conference, .manual, .misc, .proceedings, .techreport, .unpublished: return rawValue.localizedCapitalized
-            case .inbook, .incollection, .inproceedings:
-                let remainder = rawValue.dropFirst(2)
-                return "In-\(remainder.localizedCapitalized)"
-            case .phdthesis, .mastersthesis:
-                let prefix = rawValue.dropLast(6)
-                if self == .phdthesis {
-                    return "\(prefix.localizedCapitalized) Dissertation"
-                } else {
-                    return "\(prefix.localizedCapitalized) Thesis"
-                }
+        case .article: String(localized: "Article")
+        case .book: String(localized: "Book")
+        case .booklet: String(localized: "Booklet")
+        case .conference: String(localized: "Conference Paper")
+        case .inbook: String(localized: "Book Section")
+        case .incollection: String(localized: "Collection Contribution")
+        case .inproceedings: String(localized: "Proceedings Paper")
+        case .manual: String(localized: "Manual")
+        case .mastersthesis: String(localized: "Master’s Thesis")
+        case .misc: String(localized: "Miscellaneous")
+        case .phdthesis: String(localized: "Doctoral Dissertation")
+        case .proceedings: String(localized: "Proceedings")
+        case .techreport: String(localized: "Technical Report")
+        case .unpublished: String(localized: "Unpublished")
         }
     }
+
 }
 enum FieldLabels: String, Identifiable, CaseIterable, Hashable, Sendable {
     var id: Self { self }
     case address, annote, authors, booktitle, chapter, doi, edition, howpublished, institution, issn, isbn, journal, month, note, number, organizatiton, pages, publisher, school, series, title, url, volume, year
+    var displayName: String {
+        switch self {
+        case .address: String(localized: "Address")
+        case .annote: String(localized: "Annotation")
+        case .authors: String(localized: "Authors")
+        case .booktitle: String(localized: "Book Title")
+        case .chapter: String(localized: "Chapter")
+        case .doi: String(localized: "DOI")
+        case .edition: String(localized: "Edition")
+        case .howpublished: String(localized: "Publication Method")
+        case .institution: String(localized: "Institution")
+        case .issn: String(localized: "ISSN")
+        case .isbn: String(localized: "ISBN")
+        case .journal: String(localized: "Journal")
+        case .month: String(localized: "Month")
+        case .note: String(localized: "Note")
+        case .number: String(localized: "Number")
+        case .organizatiton: String(localized: "Organization")
+        case .pages: String(localized: "Pages")
+        case .publisher: String(localized: "Publisher")
+        case .school: String(localized: "School")
+        case .series: String(localized: "Series")
+        case .title: String(localized: "Title")
+        case .url: String(localized: "URL")
+        case .volume: String(localized: "Volume")
+        case .year: String(localized: "Year")
+        }
+    }
+
 }
 
 struct CitationCreatorScreens: Identifiable {
@@ -61,7 +94,7 @@ struct CitationCreatorScreens: Identifiable {
         switch type {
             case .article: {
                 Section("Fields") {
-                    TextField(label.rawValue, text: input)
+                    TextField(label.displayName, text: input)
                         .focusEffectDisabled()
                 }
             }

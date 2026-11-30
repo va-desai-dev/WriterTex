@@ -117,8 +117,8 @@ nonisolated enum CSVAnalysisError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noTable: "No CSV table is open."
-        case .invalidColumn: "The requested CSV column does not exist."
+        case .noTable: String(localized: "No CSV table is open.")
+        case .invalidColumn: String(localized: "The requested CSV column does not exist.")
         case .invalidStep(let message): message
         case .missingValues(let message): message
         case .notEnoughData(let message): message

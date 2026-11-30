@@ -23,7 +23,8 @@ struct NotebookWindow: View {
             if let model { NoteBookWorkspaceView(model: model, fileURL: fileURL) } else { Color.clear }
         }
         .onAppear { if model == nil { model = NotebookModel(file: file) } }
-        .containerBackground(AppTheme.shared.card, for: .window)
+        .containerBackground(AppTheme.shared.windowBackground, for: .window)
+
     }
 }
 
@@ -39,9 +40,11 @@ struct NoteBookWorkspaceView: View {
     @State private var isImporting = false
     @State private var composing: AnalysisOperationKind?
     @State private var mutating: DataMutation?
+    @State private var showsMutations = false
 
     var body: some View {
         CanvasView(
+            toolbarID: "notebook-toolbar",
             showsInspector: $showsInspector) {
                 Group {
                     if showsNotebook || selectedDataset == nil {
@@ -49,7 +52,7 @@ struct NoteBookWorkspaceView: View {
                             model: model,
                             notebookURL: fileURL
                         )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
                     } else if let selectedDataset {
                         DatasetPane(model: model, name: selectedDataset, session: editorSession)
                             .id(selectedDataset)
@@ -89,17 +92,27 @@ struct NoteBookWorkspaceView: View {
                     Label(showsInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
                 }
             }
+            .focusedSceneValue(\.notebookSession, model)
+            .focusedSceneValue(\.notebookComposing, $composing)
+            .focusedSceneValue(\.notebookMutating, $mutating)
+            .focusedSceneValue(\.notebookImporting, $isImporting)
+            .focusedSceneValue(\.notebookExporter, NotebookExporter(model: model, notebookURL: fileURL))
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             model.undoManager = undoManager
         }
-        .sheet(item: $composing) { kind in
+        .sheet(item: $composing) {
+            kind in
             NotebookStepComposer(model: model, kind: kind) { step in
                 model.add(step)
                 composing = nil
             }
+            .background(AppTheme.shared.windowBackground)
         }
-        .sheet(item: $mutating) { DataMutationSheet(model: model, kind: $0) }
+        .sheet(item: $mutating) {
+            DataMutationSheet(model: model, kind: $0).background(AppTheme.shared.windowBackground)
+        }
     }
+
 }
 
 /// One packaged dataset in the grid. Cell edits are written back into the notebook.
@@ -223,7 +236,7 @@ private struct DatasetInspector: View {
     private func customLabeledContent(_ label: String, value: String) -> some View {
         HStack {
             Text("\(label):")
-                .fontWeight(.bold)
+                .fontWeight(.semibold)
                 .truncationMode(.tail)
                 .lineLimit(1)
                 .layoutPriority(2)
@@ -259,7 +272,7 @@ private struct DatasetInspector: View {
                     .scrollContentBackground(.hidden)
                 }
                 .safeAreaBarOrInset(edge: .top, content: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 0) {
                         VStack(spacing: 6) {
                             customLabeledContent("Dataset", value: name)
                             customLabeledContent("Rows", value: table.rows.count.formatted())

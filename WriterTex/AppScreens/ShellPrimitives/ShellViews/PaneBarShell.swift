@@ -17,6 +17,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
     let edge: VerticalEdge
     let spacing: CGFloat?
     let showsDivider: Bool
+    let alignment: Alignment?
     /// Drawn along the divider while non-nil; 0...1.
     let progress: Double?
     let content: Content
@@ -28,6 +29,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
         edge: VerticalEdge = .top,
         spacing: CGFloat? = 8,
         showsDivider: Bool = true,
+        alignment: Alignment? = .center,
         progress: Double? = nil,
         @ViewBuilder content: () -> Content,
         @ViewBuilder accessory: () -> Accessory
@@ -35,6 +37,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
         self.edge = edge
         self.spacing = spacing
         self.showsDivider = showsDivider
+        self.alignment = alignment
         self.progress = progress
         self.content = content()
         self.accessory = accessory()
@@ -47,7 +50,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
                 content
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .center)
+            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: alignment ?? .center)
             .overlay(alignment: .bottom) { progressLine }
             if edge == .top && showsDivider { Divider() }
             accessory
@@ -74,10 +77,20 @@ extension PaneBar where Accessory == EmptyView {
         edge: VerticalEdge = .top,
         spacing: CGFloat? = 8,
         showsDivider: Bool = true,
+        alignment: Alignment = .center,
         progress: Double? = nil,
         @ViewBuilder content: () -> Content
     ) {
-        self.init(edge: edge, spacing: spacing, showsDivider: showsDivider, progress: progress, content: content) { EmptyView() }
+        self.init(
+            edge: edge,
+            spacing: spacing,
+            showsDivider: showsDivider,
+            alignment: alignment,
+            progress: progress,
+            content: content
+        ) {
+            EmptyView()
+        }
     }
 }
 

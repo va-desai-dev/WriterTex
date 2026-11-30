@@ -121,7 +121,7 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
             var updated = attributes
             if ManuscriptCitations.isLink(updated[.link]) { updated[.link] = nil }
-            updated[.foregroundColor] = style.theme.bodyText
+            updated[.foregroundColor] = style.color(for: attributes)
             if let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle, !paragraph.textBlocks.isEmpty {
                 let printed = paragraph.mutableCopy() as! NSMutableParagraphStyle
                 printed.textBlocks = paragraph.textBlocks.map { block in
@@ -175,7 +175,7 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
         }
 
         let storage = NSTextStorage(attributedString: text)
-        let layout = NSLayoutManager()
+        let layout = MarkdownLayoutManager()
         storage.addLayoutManager(layout)
         var pages: [NSTextContainer] = []
         while true {
@@ -277,7 +277,7 @@ extension FileBrowserModel {
                           citations: ManuscriptCitationSource?) async throws -> (url: URL, missing: [String]) {
         let text = try manuscriptSnapshot()
         guard let folder = directory ?? selectedFile?.deletingLastPathComponent() else {
-            throw ProjectSetupError.invalid("Save the document before exporting it.")
+            throw ProjectSetupError.invalid(String(localized: "Save the document before exporting it."))
         }
         let title = selectedFile?.deletingPathExtension().lastPathComponent ?? writerTexDocTitle
         let baseURL = selectedFile?.deletingLastPathComponent()

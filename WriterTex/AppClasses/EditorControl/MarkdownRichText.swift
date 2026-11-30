@@ -2,6 +2,11 @@ import AppKit
 import ImageIO
 
 extension NSAttributedString.Key {
+    /// Render-only originals, removed at every serialization/copy boundary.
+    static let manuscriptUnscaledFont = NSAttributedString.Key("WriterTex.unscaledFont")
+    static let manuscriptUnscaledParagraph = NSAttributedString.Key("WriterTex.unscaledParagraph")
+    static let manuscriptUnscaledBaseline = NSAttributedString.Key("WriterTex.unscaledBaseline")
+    static let manuscriptCapitalization = NSAttributedString.Key("WriterTex.manuscriptCapitalization")
     /// Heading level 1–6 of the run's paragraph; absent for body text.
     static let markdownHeading = NSAttributedString.Key("TypeNBash.markdownHeading")
     /// `MarkdownInlineStyle` raw value; absent for plain text.
@@ -16,6 +21,8 @@ extension NSAttributedString.Key {
     /// Text color the author chose for the run, as an sRGB `#RRGGBBAA` code;
     /// absent for the color its role is drawn in.
     static let manuscriptColor = NSAttributedString.Key("WriterTex.manuscriptColor")
+    /// Highlight ink chosen for this run; absent for legacy manuscript defaults.
+    static let manuscriptHighlightColor = NSAttributedString.Key("WriterTex.manuscriptHighlightColor")
 }
 
 /// Fit at layout time, so narrowing a window never changes the saved figure size.
@@ -182,6 +189,37 @@ final class MarkdownTable: NSTextTable {
             let paragraph = (value as? NSParagraphStyle ?? style.bodyParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
             paragraph.textBlocks = enabled ? [block] : []
             result.addAttribute(.paragraphStyle, value: paragraph, range: range)
+            style.recolor(result, in: range)
+        }
+        return result
+    }
+
+    func codeSelection(in text: NSAttributedString) -> (isCode: Bool, containsCode: Bool, canApply: Bool) {
+        var all = text.length > 0, any = false, allowed = true
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            let paragraph = value as? NSParagraphStyle
+            let blocks = paragraph?.textBlocks ?? []
+            let coded = blocks.contains { $0 is MarkdownCodeBlock }
+            all = all && coded
+            any = any || coded
+            allowed = allowed && (paragraph?.textLists.isEmpty ?? true) && blocks.allSatisfy { $0 is MarkdownCodeBlock }
+        }
+        return (all, any, allowed)
+    }
+    /// Code changes whole paragraphs, preserving their text and local overrides.
+    func applyingCode(_ enabled: Bool, to text: NSAttributedString) -> NSAttributedString {
+        guard codeSelection(in: text).canApply else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        let block = style.codeBlock()
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            let paragraph = (value as? NSParagraphStyle ?? style.bodyParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
+            paragraph.textBlocks = enabled ? [block] : []
+            if enabled {
+                paragraph.headerLevel = 0
+                result.removeAttribute(.markdownHeading, range: range)
+            }
+            result.addAttribute(.paragraphStyle, value: paragraph, range: range)
+            style.restyle(result, in: range)
             style.recolor(result, in: range)
         }
         return result

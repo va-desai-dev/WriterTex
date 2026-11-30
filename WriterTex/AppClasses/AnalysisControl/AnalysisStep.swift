@@ -362,14 +362,14 @@ nonisolated struct AnalysisOutputFile: Codable, Hashable, Sendable {
 
     static func decode(_ data: Data) throws -> Self {
         guard data.count <= Self.byteLimit else {
-            throw CSVAnalysisError.unsupportedNotebook("The notebook’s outputs must be a file smaller than \(Self.byteLimit >> 20) MB.")
+            throw CSVAnalysisError.unsupportedNotebook(String(localized: "The notebook’s outputs must be a file smaller than \(Self.byteLimit >> 20) MB."))
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
         let file = try decoder.decode(Self.self, from: data)
         guard file.version == 1 else {
-            throw CSVAnalysisError.unsupportedNotebook("Unsupported output format version \(file.version).")
+            throw CSVAnalysisError.unsupportedNotebook(String(localized: "Unsupported output format version \(file.version)."))
         }
         return file
     }
@@ -411,21 +411,21 @@ nonisolated struct AnalysisNotebookFile: Codable, Hashable, Sendable {
 
     func validate() throws {
         guard self.version == 1 else {
-            throw CSVAnalysisError.unsupportedNotebook("Unsupported format version \(self.version).")
+            throw CSVAnalysisError.unsupportedNotebook(String(localized: "Unsupported format version \(self.version)."))
         }
         guard self.steps.count <= Self.stepLimit else {
-            throw CSVAnalysisError.unsupportedNotebook("Output Notebook holds at most \(Self.stepLimit) steps.")
+            throw CSVAnalysisError.unsupportedNotebook(String(localized: "Output Notebook holds at most \(Self.stepLimit) steps."))
         }
         for step in self.steps {
             guard step.columns.allSatisfy({ $0.index >= 0 }) else {
-                throw CSVAnalysisError.unsupportedNotebook("Cannot refer to a negative column position.")
+                throw CSVAnalysisError.unsupportedNotebook(String(localized: "Cannot refer to a negative column position."))
             }
             guard !step.dataset.contains("/"), step.dataset != "..", step.dataset != "." else {
-                throw CSVAnalysisError.unsupportedNotebook("Table not found in the current workspace.")
+                throw CSVAnalysisError.unsupportedNotebook(String(localized: "Table not found in the current workspace."))
             }
         }
         guard self.columnTypes.values.allSatisfy({ $0.keys.allSatisfy { $0 >= 0 } }) else {
-            throw CSVAnalysisError.unsupportedNotebook("Variable type cannot refer to a negative column position.")
+            throw CSVAnalysisError.unsupportedNotebook(String(localized: "Variable type cannot refer to a negative column position."))
         }
     }
 }

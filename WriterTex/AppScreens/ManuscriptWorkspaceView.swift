@@ -8,6 +8,9 @@ struct ManuscriptWindow: View {
     let fileURL: URL?
     @State private var session: ManuscriptSession?
 
+    @EnvironmentObject private var sessionManager: WorkspaceSessionManager
+    @Environment(\.controlActiveState) private var controlActiveState
+
     var body: some View {
         // One container, so it appears and disappears once with the window.
         // The placeholder is there to appear: an empty view never does, so
@@ -18,6 +21,15 @@ struct ManuscriptWindow: View {
         .onAppear { if session == nil { session = ManuscriptSession(file: file, fileURL: fileURL) } }
         .onChange(of: fileURL) { session?.fileMoved(to: fileURL) }
         .onDisappear { session?.close() }
+        .containerBackground(AppTheme.shared.windowBackground, for: .window)
+        .onAppear {
+            sessionManager.activeLibrary = file.library
+        }
+        .onChange(of: controlActiveState) { _, newState in
+            if newState == .key {
+                sessionManager.activeLibrary = file.library
+            }
+        }
     }
 }
 
@@ -67,44 +79,51 @@ struct ManuscriptWorkspaceView: View {
 
     @State private var headings: [DecodedHeading] = []
 
-    
     var body: some View {
-        CanvasView(showsInspector: $showsInspector) {
+        CanvasView(toolbarID: "manuscript-toolbar", showsInspector: $showsInspector) {
                 WorkspacePane(
                     model: session.editor,
                     session: editorSession,
                     bibliography: session.bibliography
                 )
+                .overlay(alignment: .top) {
+                    if editorSession.isZooming {
+                        let valueChip = TextZoomer.ZoomLvl(rawValue: editorSession.textZoom)
+                        Group {
+                            if let label = valueChip?.label {
+                                Text(label)
+                                    .font(.system(.title3, design: .rounded, weight: .bold))
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                                    .padding(.top, 16)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                            } else {
+                                Text(editorSession.textZoom, format: .percent.precision(.fractionLength(0)))
+                                    .font(.system(.title3, design: .rounded, weight: .bold))
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                                    .padding(.top, 16)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                            }
+                        }
+                        .padding(.top, 30)
+                    }
+                }
+                .animation(.easeOut(duration: 0.18), value: editorSession.isZooming)
+
                 .softScrollEdge(for: .bottom)
-                .safeAreaBarOrInset(edge: .bottom) {
+                .safeAreaBarOrInset(edge: .bottom, alignment: .center) {
                     if editorSession.isFindBarPresented {
                         EditorFindBar(session: editorSession)
                     } else {
                         PaneBar(edge: .bottom, showsDivider: false) {
-                            let statistics = monitor.file == session.editor.selectedFile ? monitor.statistics : nil
-                            Menu {
-                                Picker("Writing Statistics", selection: $statsState) {
-                                    ForEach(StatsPickables.allCases) { stat in
-                                        Text("\(stat.displayName): \(stat.value(in: statistics))")
-                                            .tag(stat)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.inline)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    LabeledContent(
-                                        statsState.displayName,
-                                        value: statsState.value(in: statistics)
-                                    )
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 10))
-                                }
-                                .padding(.horizontal)
-                            }
-                            .menuStyle(.button)
-                            .buttonStyle(.glassAltTitleButton)
-                            .background(.ultraThinMaterial, in: .capsule)
+                            statsMenu
                         }
                     }
                 }
@@ -151,6 +170,12 @@ struct ManuscriptWorkspaceView: View {
             selection: $sidebarSelection,
             title: \.title
         ))
+        .focusedSceneValue(\.showsExport, $showsExport)
+        .focusedSceneValue(\.inspectorTabs, SidebarTabsCommandContext(
+            tabs: WritingInspectorSubtabs.allCases,
+            selection: $writingSubselection,
+            title: \.title
+        ))
         .sheet(isPresented: $showsExport) {
             ManuscriptExportSheet(
                 model: session.editor,
@@ -161,6 +186,7 @@ struct ManuscriptWorkspaceView: View {
                     )
                 },
             )
+            .background(AppTheme.shared.windowBackground)
         }
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             session.file.undoManager = undoManager
@@ -187,6 +213,34 @@ struct ManuscriptWorkspaceView: View {
         }
     }
 
+    @ViewBuilder
+    private var statsMenu: some View {
+        let statistics = monitor.file == session.editor.selectedFile ? monitor.statistics : nil
+        Menu {
+            Picker("Writing Statistics", selection: $statsState) {
+                ForEach(StatsPickables.allCases) { stat in
+                    Text("\(stat.displayName): \(stat.value(in: statistics))")
+                        .tag(stat)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                LabeledContent(
+                    statsState.displayName,
+                    value: statsState.value(in: statistics)
+                )
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10))
+            }
+            .padding(.horizontal)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.glassAltTitleButton)
+        .background(.ultraThinMaterial, in: .capsule)
+    }
+
     /// The sandbox lets WriterTex write only where the user points, so an
     /// export asks for its folder, starting beside the manuscript.
     private static func chooseExportFolder(near file: URL?) throws -> URL {
@@ -194,10 +248,15 @@ struct ManuscriptWorkspaceView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.prompt = "Export Here"
-        panel.message = "Choose the folder for the exported manuscript."
+        panel.prompt = String(localized: "Export Here")
+        panel.message = String(localized: "Choose the folder for the exported manuscript.")
         panel.directoryURL = file?.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { throw CancellationError() }
         return url
     }
+}
+
+extension FocusedValues {
+    /// The key manuscript window's export sheet, for File ▸ Export… (⌘E).
+    @Entry var showsExport: Binding<Bool>?
 }

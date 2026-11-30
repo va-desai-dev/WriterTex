@@ -69,7 +69,7 @@ import SwiftUI
         window.makeFirstResponder(view)
         // Exercise focused editing while excluding caret blink from pixel comparisons.
         view.insertionPointColor = .clear
-        for width in [850.0, 600, 1600] {
+        for width in [850.0, 765, 1600] {
             window.setContentSize(NSSize(width: width, height: 600))
             try? await Task.sleep(for: .milliseconds(100))
             let heading = (view.string as NSString).range(of: "Video Reaction")
@@ -96,7 +96,7 @@ import SwiftUI
         window.close()
         print("PASS: Middle paragraph edits repaint correctly across narrow and wide window sizes")
 
-        for source in [prose, "| One | Two |\n| --- | --- |\n| Cell | Cell |\n\n\(paragraph)\n\n## A heading that wraps across several lines in a narrow editor\n\n\(paragraph)"] {
+        for source in ["==\(paragraph)== `\(paragraph)`", prose, "| One | Two |\n| --- | --- |\n| Cell | Cell |\n\n\(paragraph)\n\n## A heading that wraps across several lines in a narrow editor\n\n\(paragraph)"] {
             let model = FileBrowserModel(), session = EditorSession()
             let window = FixtureWindow(contentRect: NSRect(x: 50, y: 50, width: 800, height: 500),
                 styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -109,12 +109,12 @@ import SwiftUI
             window.makeKeyAndOrderFront(nil)
             try? await Task.sleep(for: .milliseconds(200))
             let view = session.findTextView as! MarkdownRichTextView
-            precondition(!view.wantsLayer && !view.drawsBackground,
-                         "Text draws transparently into the page, with no layer of its own")
+            precondition(view.wantsLayer && view.drawsBackground,
+                         "The document owns its paper background and AppKit-managed layer")
             window.makeFirstResponder(view)
             view.selectedTextAttributes = [.backgroundColor: NSColor.magenta, .foregroundColor: NSColor.white]
             let original = NSAttributedString(attributedString: view.textStorage!)
-            for width in [800.0, 575.25] {
+            for width in [800.0, 765.25] {
                 window.setContentSize(NSSize(width: width, height: 500))
                 host.layoutSubtreeIfNeeded()
                 // A drag repeatedly shrinks and grows an existing highlight;

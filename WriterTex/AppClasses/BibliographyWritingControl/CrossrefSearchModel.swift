@@ -8,6 +8,13 @@ final class CrossrefSearchModel {
         case relevance = "Relevance"
         case title = "Title"
         case year = "Year"
+        var title: String {
+            switch self {
+            case .relevance: String(localized: "Relevance")
+            case .title: String(localized: "Title")
+            case .year: String(localized: "Year")
+            }
+        }
         var id: Self { self }
     }
 
@@ -127,8 +134,8 @@ final class CrossrefSearchModel {
 
                 if fetched.isEmpty {
                     message = range == (nil, nil) && currentTypes.isEmpty
-                        ? "No matches. Try another title, author, or DOI."
-                        : "No matches for the selected years or types. Try widening them."
+                        ? String(localized: "No matches. Try another title, author, or DOI.")
+                        : String(localized: "No matches for the selected years or types. Try widening them.")
                 } else {
                     message = nil
                     self.fetched = fetched // Assign clean data back to UI pipeline array
@@ -252,14 +259,14 @@ final class CrossrefSearchModel {
                 try fileHandle.write(contentsOf: data) // Commit the byte stream
                 try fileHandle.close() // Release file system resource hold
 
-                message = "Appended new entry to bibliography file."
+                message = String(localized: "Appended new entry to bibliography file.")
             } else {
                 // Fallback: Create the file if it does not exist yet
                 try data.write(to: fileURL, options: .atomic)
-                message = "Created bibliography file and added entry."
+                message = String(localized: "Created bibliography file and added entry.")
             }
         } catch {
-            message = "File Write Error: \(error.localizedDescription)"
+            message = String(localized: "File Write Error: \(error.localizedDescription)")
         }
     }
 
@@ -267,7 +274,7 @@ final class CrossrefSearchModel {
     func copy(_ source: AcademicSource) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(BibTeX.entry(for: source.citation), forType: .string)
-        message = "Copied BibTeX. Paste it into your bibliography file."
+        message = String(localized: "Copied BibTeX. Paste it into your bibliography file.")
     }
 
     func dismissMessage() {

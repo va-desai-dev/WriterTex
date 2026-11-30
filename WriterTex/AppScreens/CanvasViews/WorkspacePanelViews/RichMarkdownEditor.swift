@@ -1,6 +1,109 @@
 import AppKit
 import SwiftUI
 
+final class PageCanvasView: NSView {
+    let textView: NSTextView
+    let pageWidth: CGFloat
+    let verticalPadding: CGFloat = 24.0
+    private var sizeUpdateScheduled = false
+    private var isUpdatingSize = false
+
+    override var isFlipped: Bool { true }
+
+    init(textView: NSTextView, pageWidth: CGFloat) {
+        self.textView = textView
+        self.pageWidth = pageWidth
+        super.init(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 792.0))
+        addSubview(textView)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        NotificationCenter.default.removeObserver(self)
+        guard let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        clip.postsFrameChangedNotifications = true
+        textView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scheduleSizeUpdate), name: NSView.frameDidChangeNotification, object: clip)
+        NotificationCenter.default.addObserver(self, selector: #selector(textFrameChanged), name: NSView.frameDidChangeNotification, object: textView)
+        scheduleSizeUpdate()
+    }
+
+    @objc private func scheduleSizeUpdate() {
+        // Keep canvas resizing outside AppKit's viewport resize notification.
+        guard !sizeUpdateScheduled else { return }
+        sizeUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            syncSize()
+            sizeUpdateScheduled = false
+        }
+    }
+
+    @objc private func textFrameChanged() {
+        // TextKit can grow the document immediately before scrollRangeToVisible.
+        // Publish that height now so the requested range is scrollable.
+        syncSize()
+    }
+
+    private func syncSize() {
+        guard !isUpdatingSize, let clip = enclosingScrollView?.contentView else { return }
+        isUpdatingSize = true
+        defer { isUpdatingSize = false }
+        let size = NSSize(width: clip.bounds.width,
+                          height: max(textView.frame.height + verticalPadding * 2, clip.bounds.height))
+        if frame.size != size { setFrameSize(size) }
+        let origin = NSPoint(x: floor((size.width - pageWidth) / 2), y: verticalPadding)
+        if textView.frame.origin != origin { textView.setFrameOrigin(origin) }
+        syncRuler(pageX: origin.x)
+    }
+
+    /// Pins the ruler's zero to the page's left edge and shows fixed markers at the
+    /// page edges and margins. The canvas, not the text view, is the ruler's client,
+    /// so clicking the ruler can't add tabs or move margins.
+    private func syncRuler(pageX: CGFloat) {
+        guard let ruler = enclosingScrollView?.horizontalRulerView else { return }
+        if ruler.clientView !== self { ruler.clientView = self }
+        if ruler.originOffset != pageX { ruler.originOffset = pageX }
+        // Marker locations are in the client's (canvas) coordinates.
+        let margin = textView.textContainerInset.width
+        let locations = [0, margin, pageWidth - margin, pageWidth].map { pageX + $0 }
+        guard ruler.markers?.map(\.markerLocation) != locations else { return }
+        ruler.markers = locations.enumerated().map { index, location in
+            let isEdge = index == 0 || index == locations.count - 1
+            let image = isEdge ? Self.edgeMarkerImage : Self.marginMarkerImage
+            let marker = NSRulerMarker(rulerView: ruler, markerLocation: location, image: image,
+                                       imageOrigin: NSPoint(x: image.size.width / 2, y: 0))
+            marker.isMovable = false
+            marker.isRemovable = false
+            return marker
+        }
+    }
+
+    /// A thin tick at each page edge.
+    private static let edgeMarkerImage = NSImage(size: NSSize(width: 3, height: 9), flipped: false) { rect in
+        NSColor.secondaryLabelColor.setFill()
+        NSRect(x: 1, y: 0, width: 1, height: rect.height).fill()
+        return true
+    }
+
+    /// A downward triangle at each margin, like the text system's margin markers.
+    private static let marginMarkerImage = NSImage(size: NSSize(width: 9, height: 7), flipped: false) { rect in
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: rect.midX, y: 0))
+        path.line(to: NSPoint(x: rect.maxX, y: rect.maxY))
+        path.line(to: NSPoint(x: rect.minX, y: rect.maxY))
+        path.close()
+        NSColor.secondaryLabelColor.setFill()
+        path.fill()
+        return true
+    }
+
+}
+
+
 /// The native editor keeps edits in NSTextStorage. Encoding to RTFD happens
 /// only when a save or view handoff needs it.
 struct RichMarkdownEditor: NSViewRepresentable {
@@ -19,12 +122,17 @@ struct RichMarkdownEditor: NSViewRepresentable {
     /// Room left under the text for a bar floating over the editor's bottom edge.
     var bottomInset: CGFloat = 0
 
+
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
+    let pageWidthPoints: CGFloat = 8.5 * 72.0  // 612 pt
+    let horizontalMargin: CGFloat = 1.0 * 72.0 // 72 pt (1-inch margins)
 
     func makeNSView(context: Context) -> EditorScrollContainer {
         let textView = MarkdownRichTextView(usingTextLayoutManager: false)
+        textView.textContainer?.replaceLayoutManager(MarkdownLayoutManager())
         let scrollView = NSScrollView()
         textView.document = MarkdownRichText(baseURL: fileURL?.deletingLastPathComponent(),
                                              style: MarkdownStyleSheet.editor(.screen, styles: styles))
@@ -32,52 +140,65 @@ struct RichMarkdownEditor: NSViewRepresentable {
         textView.isRichText = true
         textView.allowsUndo = true
         textView.usesFontPanel = false
-        textView.drawsBackground = false
-        // The page is paper, light whatever the app's appearance. Only the
-        // scroll view carries it, so the toolbar backing follows the window.
-        scrollView.appearance = NSAppearance(named: .aqua)
-        // No layer of its own: the transparent text and selection draw into the
-        // clip view's page, which repaints them cleanly.
+        textView.drawsBackground = true
+        // Only the document is paper. AppKit owns its backing layer and text
+        // rendering; the transparent canvas keeps the window's appearance.
+        textView.appearance = NSAppearance(named: .aqua)
+        textView.wantsLayer = true
         textView.importsGraphics = true
-        scrollView.wantsLayer = true
-        scrollView.contentView.wantsLayer = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
         textView.allowsDocumentBackgroundColorChange = true
-        textView.textContainerInset.width = 60
-        textView.textContainerInset.height = 24
+
         textView.isVerticallyResizable = true
-        textView.writingToolsBehavior = .limited
         textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        scrollView.backgroundColor = palette.page
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: 10_000_000)
-        // AppKit owns wrapping and vertical growth as the scroll view resizes.
-        textView.textContainer?.containerSize = NSSize(width: 0, height: 10_000_000)
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.heightTracksTextView = false
+        textView.writingToolsBehavior = .limited
+        textView.autoresizingMask = []
+
+        textView.minSize = NSSize(width: pageWidthPoints, height: 792.0)
+        textView.maxSize = NSSize(width: pageWidthPoints, height: 10_000_000)
+        textView.frame = NSRect(x: 0, y: 0, width: pageWidthPoints, height: 792.0)
+
+        textView.textContainerInset = NSSize(width: horizontalMargin, height: 72.0)
+        if let container = textView.textContainer {
+            container.widthTracksTextView = false
+            container.heightTracksTextView = false
+            container.lineFragmentPadding = 0.0
+            container.containerSize = NSSize(
+                width: pageWidthPoints - (horizontalMargin * 2),
+                height: 10_000_000
+            )
+        }
+
         // Native contiguous layout keeps document height stable while scrolling.
         textView.layoutManager?.allowsNonContiguousLayout = false
         textView.layoutManager?.backgroundLayoutEnabled = false
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.scrollsDynamically = true
-        // The clip view paints the page, so it runs under the toolbar and
-        // bottom bar with the text instead of coming from a SwiftUI backdrop.
-        scrollView.drawsBackground = true
+        // The canvas centers the page and follows its native vertical growth.
+        let canvas = PageCanvasView(textView: textView, pageWidth: pageWidthPoints)
+        scrollView.documentView = canvas
+        scrollView.hasHorizontalScroller = false
+        scrollView.horizontalScrollElasticity = .none
+        scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.documentView = textView
         // SwiftUI's safe area doesn't reach AppKit; insets come from `bottomInset`.
         scrollView.automaticallyAdjustsContentInsets = true
         scrollView.additionalSafeAreaInsets.bottom = 32
         scrollView.scrollerInsets = .init(top: 0, left: 0, bottom: 0, right: 0)
-        
+
+        scrollView.allowsMagnification = false
+        scrollView.minMagnification = 1.25
+        scrollView.maxMagnification = 1.25
+        scrollView.magnification = 1.25
 
         context.coordinator.textView = textView
         textView.onInsertCitation = { [weak coordinator = context.coordinator] in coordinator?.showInsertionPanel() }
         textView.onStylesChange = { [weak coordinator = context.coordinator] in coordinator?.saveStyles($0) }
         session.onJumpToLocation = { [weak coordinator = context.coordinator] in coordinator?.jump(to: $0) }
+        textView.usesRuler = false
+        textView.isRulerVisible = true
         textView.delegate = context.coordinator
         textView.textStorage?.delegate = context.coordinator
         context.coordinator.load(richData)
@@ -85,11 +206,17 @@ struct RichMarkdownEditor: NSViewRepresentable {
         model.attachPendingMarkdown(context.coordinator)
         let finder = context.coordinator.finder
         DispatchQueue.main.async {
+            textView.setTextZoom(session.textZoom)
             finder.attach(to: textView, session: session)
             context.coordinator.updateFormattingState()
             if editorIsFocused { textView.window?.makeFirstResponder(textView) }
         }
-        return EditorScrollContainer(scrollView: scrollView)
+        let scrollContainer = EditorScrollContainer(scrollView: scrollView)
+        scrollContainer.onTextPinch = { [weak session] state, magnification in
+            session?.handleTextPinch(state, magnification: magnification)
+        }
+        return scrollContainer
+
     }
 
     func updateNSView(_ nsView: EditorScrollContainer, context: Context) {
@@ -103,21 +230,11 @@ struct RichMarkdownEditor: NSViewRepresentable {
             context.coordinator.load(richData)
         }
         context.coordinator.textView?.updatePalette(palette)
-        applyPage(to: nsView.scrollView)
         // A re-hosted document detaches the editor until it loads the new one.
         model.attachPendingMarkdown(context.coordinator)
+        context.coordinator.textView?.setTextZoom(session.textZoom)
     }
 
-    /// Swaps the page color only when it draws differently; a fresh `NSColor`
-    /// for the same theme color would otherwise repaint the whole clip view.
-    /// Resolved in the page's appearance, after it has been applied.
-    private func applyPage(to scrollView: NSScrollView) {
-        var unchanged = false
-        scrollView.effectiveAppearance.performAsCurrentDrawingAppearance {
-            unchanged = scrollView.backgroundColor.usingColorSpace(.sRGB) == palette.page.usingColorSpace(.sRGB)
-        }
-        if !unchanged { scrollView.backgroundColor = palette.page }
-    }
 
     static func dismantleNSView(_ nsView: EditorScrollContainer, coordinator: Coordinator) {
         // Hands over edits when the view goes.
@@ -171,11 +288,6 @@ struct RichMarkdownEditor: NSViewRepresentable {
             storage.normalizeTablesOnLoad(using: textView.document.style)
             storage.endEditing()
 
-            if let tc = textView.textContainer, let lm = textView.layoutManager {
-                let usableWidth = max(100, textView.frame.size.width - (textView.textContainerInset.width * 2))
-                tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
-                lm.textContainerChangedGeometry(tc)
-            }
             isLoading = false
 
             (parent.undoManager ?? editorUndoManager).removeAllActions()
@@ -203,8 +315,9 @@ struct RichMarkdownEditor: NSViewRepresentable {
             let rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
             // Text runs under the toolbar, so land the heading below its inset.
             let topInset = scrollView.contentInsets.top
-            let targetY = max(-topInset, rect.minY + textView.textContainerOrigin.y - topInset - 24)
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+            let point = textView.convert(NSPoint(x: 0, y: rect.minY + textView.textContainerOrigin.y), to: scrollView.documentView)
+            let targetY = max(-topInset, point.y - topInset - 24)
+            scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.minX, y: targetY))
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
 
@@ -228,10 +341,10 @@ struct RichMarkdownEditor: NSViewRepresentable {
         func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
             guard let storage = view.textStorage,
                   let range = ManuscriptCitations.linkRange(in: storage, at: charIndex) else { return menu }
-            let select = NSMenuItem(title: "Select Citation", action: #selector(selectCitation(_:)), keyEquivalent: "")
+            let select = NSMenuItem(title: String(localized: "Select Citation"), action: #selector(selectCitation(_:)), keyEquivalent: "")
             select.target = self
             select.representedObject = NSValue(range: range)
-            let copy = NSMenuItem(title: "Copy Citation", action: #selector(copyCitation(_:)), keyEquivalent: "")
+            let copy = NSMenuItem(title: String(localized: "Copy Citation"), action: #selector(copyCitation(_:)), keyEquivalent: "")
             copy.target = self
             copy.representedObject = (storage.string as NSString).substring(with: range)
             // A citation's menu holds only citation commands.
@@ -239,7 +352,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             // Offered only when the marker resolves, so the item never opens on nothing.
             let entries = parent.session.entries(cited: copy.representedObject as? String ?? "")
             if !entries.isEmpty {
-                let open = NSMenuItem(title: "Inspect Citation", action: #selector(openCitation(_:)), keyEquivalent: "")
+                let open = NSMenuItem(title: String(localized: "Inspect Citation"), action: #selector(openCitation(_:)), keyEquivalent: "")
                 open.target = self
                 open.representedObject = CitedEntries(range: range, entries: entries)
                 menu.addItem(open)
@@ -361,7 +474,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
 
         var richTextSnapshot: NSAttributedString? {
             guard let textView, textView.isEditable else { return nil }
-            return textView.textStorage.map { NSAttributedString(attributedString: $0) }
+            return textView.textStorage.map { ManuscriptDocument.unscaled($0) }
         }
 
         var hasEdits: Bool { isEdited }
@@ -391,15 +504,13 @@ struct RichMarkdownEditor: NSViewRepresentable {
     }
 }
 
-
 /// Keeps the scrolling document and its toolbar backing in the same native pane.
 final class EditorScrollContainer: NSView {
     let scrollView: NSScrollView
-    private let toolbarBacking: NSView
+    var onTextPinch: ((NSGestureRecognizer.State, CGFloat) -> Void)?
 
     init(scrollView: NSScrollView) {
         self.scrollView = scrollView
-        toolbarBacking = NSHostingView(rootView: Color.clear.background(.bar).allowsHitTesting(false))
         super.init(frame: .zero)
         // The viewport stays below the toolbar, but document drawing continues
         // behind its material. The pane clips the result at its own boundary.
@@ -407,21 +518,18 @@ final class EditorScrollContainer: NSView {
         scrollView.clipsToBounds = false
         scrollView.contentView.clipsToBounds = false
         addSubview(scrollView)
-        addSubview(toolbarBacking)
         scrollView.translatesAutoresizingMaskIntoConstraints = true
         scrollView.autoresizingMask = [.width, .height]
+
+        let pinch = NSMagnificationGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinch.delaysMagnificationEvents = true
+        addGestureRecognizer(pinch)
+    }
+
+    @objc private func handlePinch(_ recognizer: NSMagnificationGestureRecognizer) {
+        onTextPinch?(recognizer.state, recognizer.magnification)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func layout() {
-        super.layout()
-        let height = safeAreaInsets.top
-        scrollView.frame = NSRect(x: bounds.minX, y: bounds.minY,
-                                  width: bounds.width, height: max(0, bounds.height - height))
-        toolbarBacking.frame = NSRect(x: bounds.minX, y: bounds.maxY - height,
-                                      width: bounds.width, height: height)
-        toolbarBacking.isHidden = height == 0
-    }
 }

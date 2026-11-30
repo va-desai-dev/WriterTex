@@ -34,7 +34,7 @@ nonisolated struct NotebookPackage: Hashable, Sendable {
         guard package.isDirectory, let children = package.fileWrappers else { throw CocoaError(.fileReadCorruptFile) }
         if let file = children[Self.notebookName] {
             guard let data = file.regularFileContents, data.count <= AnalysisNotebookFile.byteLimit else {
-                throw CSVAnalysisError.unsupportedNotebook("The notebook’s steps must be a file smaller than 1 MB.")
+                throw CSVAnalysisError.unsupportedNotebook(String(localized: "The notebook’s steps must be a file smaller than 1 MB."))
             }
             notebook = try JSONDecoder().decode(AnalysisNotebookFile.self, from: data)
             try notebook.validate()
@@ -46,7 +46,7 @@ nonisolated struct NotebookPackage: Hashable, Sendable {
         for (name, file) in children[Self.datasetsName]?.fileWrappers ?? [:] where Self.isDatasetName(name) {
             guard let data = file.regularFileContents else { continue }
             guard data.count <= Self.datasetByteLimit else {
-                throw CSVAnalysisError.unsupportedNotebook("“\(name)” is larger than the \(Self.datasetByteLimit >> 20) MB dataset limit.")
+                throw CSVAnalysisError.unsupportedNotebook(String(localized: "“\(name)” is larger than the \(Self.datasetByteLimit >> 20) MB dataset limit."))
             }
             datasets[name] = data
         }

@@ -64,7 +64,7 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
         let previous = bibliography
         if let url {
             guard let link = try? BibliographyLink(url) else {
-                library?.lastMessage = "WriterTex can’t keep access to \(url.lastPathComponent). Choose it again."
+                library?.lastMessage = String(localized: "WriterTex can’t keep access to \(url.lastPathComponent). Choose it again.")
                 return
             }
             bibliography = link
@@ -73,7 +73,7 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
         }
         access(url)
         unreachableBibliography = nil
-        registerUndo(restoring: previous, named: url == nil ? "Remove Bibliography" : "Choose Bibliography")
+        registerUndo(restoring: previous, named: url == nil ? String(localized: "Remove Bibliography") : String(localized: "Choose Bibliography"))
     }
 
     /// Set while Undo hands the library a restored choice, which it echoes back.
@@ -88,7 +88,7 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
         isRestoring = true
         library?.select(url)
         isRestoring = false
-        registerUndo(restoring: current, named: "Choose Bibliography")
+        registerUndo(restoring: current, named: String(localized: "Choose Bibliography"))
     }
 
     private func registerUndo(restoring link: BibliographyLink?, named name: String) {

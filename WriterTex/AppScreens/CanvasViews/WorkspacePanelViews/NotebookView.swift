@@ -49,6 +49,8 @@ struct NotebookTitle: View {
     }
 }
 
+
+
 /// Every operation, grouped by family. Picking one hands its kind to whoever
 /// presents the composer.
 struct NotebookAddStepMenu: CustomizableToolbarContent {
@@ -61,6 +63,8 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
     @State private var showPopover = false
     /// One family's operations as their own menu, so each family can sit in
     /// its own toolbar item.
+    ///
+    @ViewBuilder
     private func familyMenu(_ family: AnalysisOperationKind.Family) -> some View {
         Menu {
             ForEach(family.kinds) { kind in
@@ -79,6 +83,7 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
         [.compareMeans, .categorical]
     }
 
+    @ViewBuilder
     private func combineMenu(_ families: [AnalysisOperationKind.Family], title: String, symbol: String) -> some View {
         Menu {
             ForEach(families, id: \.self) { family in
@@ -103,7 +108,6 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
         }
         var id: String { self.rawValue }
     }
-
 
 
     var body: some CustomizableToolbarContent {
@@ -186,27 +190,38 @@ struct NotebookActions: View {
     let model: NotebookModel
     let notebookURL: URL?
 
+    private var exporter: NotebookExporter { NotebookExporter(model: model, notebookURL: notebookURL) }
+
     var body: some View {
-        Menu {
-            Button("Export to New Manuscript…") { exportManuscript() }
-            Button("Export as Markdown Report…") { export(model.report, as: "Results.md") }
-        } label: {
-            Label("Export Results", systemImage: "square.and.arrow.up")
+        // The shell hosts these controls in one stable export toolbar item.
+        ControlGroup {
+            Menu {
+                Button("Export to New Manuscript…") { exporter.exportManuscript() }
+                Button("Export as Markdown Report…") { exporter.exportReport() }
+            } label: {
+                Label("Export Results", systemImage: "square.and.arrow.up")
+            }
+            .disabled(model.results.isEmpty)
+            .help(model.results.isEmpty ? "Run a step to have results to export" : "Save these results as a manuscript or a Markdown report")
+            Button {
+                exporter.exportRScript()
+            } label: {
+                Label("Export R Script", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            .disabled(model.steps.isEmpty)
+            .help("Save the steps as an R script that reads this notebook’s datasets")
         }
-        .disabled(model.results.isEmpty)
-        .help(model.results.isEmpty ? "Run a step to have results to export" : "Save these results as a manuscript or a Markdown report")
-        Button {
-            do { export(try model.rScript(notebookURL: notebookURL), as: "Analysis.R") }
-            catch { model.errorMessage = error.localizedDescription }
-        } label: {
-            Label("Export R Script", systemImage: "chevron.left.forwardslash.chevron.right")
-        }
-        .disabled(model.steps.isEmpty)
-        .help("Save the steps as an R script that reads this notebook’s datasets")
     }
+}
+
+/// The notebook's exports, each behind a save panel. Shared by the toolbar and
+/// the Analyze menu.
+struct NotebookExporter {
+    let model: NotebookModel
+    let notebookURL: URL?
 
     /// Saves the results as a `.wrtx` and opens it in its own manuscript window.
-    private func exportManuscript() {
+    func exportManuscript() {
         let title = notebookURL.map { "\($0.deletingPathExtension().lastPathComponent) Results" } ?? "Analysis Results"
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.writerTexManuscript]
@@ -219,6 +234,13 @@ struct NotebookActions: View {
                 if let error { model.errorMessage = error.localizedDescription }
             }
         }
+    }
+
+    func exportReport() { export(model.report, as: "Results.md") }
+
+    func exportRScript() {
+        do { export(try model.rScript(notebookURL: notebookURL), as: "Analysis.R") }
+        catch { model.errorMessage = error.localizedDescription }
     }
 
     private func export(_ text: String, as name: String) {
@@ -311,15 +333,15 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
     /// these as its right-hand side, whatever their number or size.
     var roles: [StepRole] {
         switch self {
-            case .describe: [.many("Variables")]
-            case .correlation: [.many("Variables", atLeast: 2)]
-            case .frequency, .oneSampleT: [.one("Variable")]
-            case .crossTabulation, .chiSquareIndependence: [.one("Rows"), .one("Columns")]
-            case .independentT: [.one("Outcome"), .one("Groups")]
-            case .pairedT: [.one("First"), .one("Second")]
-            case .oneWayANOVA: [.one("Outcome"), .one("Factor")]
-            case .twoWayANOVA: [.one("Outcome"), StepRole(label: "Factors", count: 2...2)]
-            case .linearRegression: [.one("Outcome"), .many("Predictors", codesLevels: true)]
+            case .describe: [.many(String(localized: "Variables"))]
+            case .correlation: [.many(String(localized: "Variables"), atLeast: 2)]
+            case .frequency, .oneSampleT: [.one(String(localized: "Variable"))]
+            case .crossTabulation, .chiSquareIndependence: [.one(String(localized: "Rows")), .one(String(localized: "Columns"))]
+            case .independentT: [.one(String(localized: "Outcome")), .one(String(localized: "Groups"))]
+            case .pairedT: [.one(String(localized: "First")), .one(String(localized: "Second"))]
+            case .oneWayANOVA: [.one(String(localized: "Outcome")), .one(String(localized: "Factor"))]
+            case .twoWayANOVA: [.one(String(localized: "Outcome")), StepRole(label: String(localized: "Factors"), count: 2...2)]
+            case .linearRegression: [.one(String(localized: "Outcome")), .many(String(localized: "Predictors"), codesLevels: true)]
         }
     }
 
@@ -840,9 +862,9 @@ struct NotebookStepComposer: View {
     private func capacity(_ role: StepRole) -> String {
         switch (role.count.lowerBound, role.isOpen) {
             case (_, false) where role.count.lowerBound == role.count.upperBound:
-                role.count.lowerBound == 1 ? "One variable" : "\(role.count.lowerBound) variables"
-            case (let fewest, true): fewest <= 1 ? "Any number" : "At least \(fewest)"
-            case (let fewest, false): "\(fewest)–\(role.count.upperBound) variables"
+                role.count.lowerBound == 1 ? String(localized: "One variable") : String(localized: "\(role.count.lowerBound) variables")
+            case (let fewest, true): fewest <= 1 ? String(localized: "Any number") : String(localized: "At least \(fewest)")
+            case (let fewest, false): String(localized: "\(fewest)–\(role.count.upperBound) variables")
         }
     }
 
@@ -872,12 +894,12 @@ struct NotebookStepComposer: View {
     private var hint: String {
         let active = assignment.active
         if assignment.roles.indices.contains(active), !assignment.isFull(active) {
-            return "Click a variable to add it to \(assignment.roles[active].label), or drag it to any role."
+            return String(localized: "Click a variable to add it to \(assignment.roles[active].label), or drag it to any role.")
         }
         if kind.roles.contains(where: \.codesLevels) {
-            return "Mark a predictor categorical to compare its levels to a baseline. Drag to reorder."
+            return String(localized: "Mark a predictor categorical to compare its levels to a baseline. Drag to reorder.")
         }
-        return "Drag a variable to reorder it, move it to another role, or back to the list to take it out."
+        return String(localized: "Drag a variable to reorder it, move it to another role, or back to the list to take it out.")
     }
 
     /// The table's variables. A click adds one to the highlighted role or takes
@@ -893,8 +915,8 @@ struct NotebookStepComposer: View {
                         let role = assignment.role(of: index)
                         NotebookVariableButton(model: model, dataset: dataset, index: index, icon: "checkmark", header: header,
                                                isPicked: role != nil, dragPayload: Self.payload(index)) { assignment.pick(index) }
-                            .help(role.map { "In \(assignment.roles[$0].label). Click to take it out." }
-                                  ?? "Click to add to \(self.activeLabel), or drag to any role")
+                            .help(role.map { String(localized: "In \(assignment.roles[$0].label). Click to take it out.") }
+                                  ?? String(localized: "Click to add to \(self.activeLabel), or drag to any role"))
                     }
                 }
                 .imageScale(.large)
@@ -912,7 +934,7 @@ struct NotebookStepComposer: View {
     }
 
     private var activeLabel: String {
-        assignment.roles.indices.contains(assignment.active) ? assignment.roles[assignment.active].label : "the step"
+        assignment.roles.indices.contains(assignment.active) ? assignment.roles[assignment.active].label : String(localized: "the step")
     }
 
     private func loadLevels(_ index: Int) {

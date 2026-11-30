@@ -11,6 +11,8 @@ import AppKit
 /// Shared window chrome. Feature state belongs to the selected workspace view.
 struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: View, InspectorMenu: View, SidebarMenu: View, EditorToolbar: CustomizableToolbarContent>: View {
 
+    /// Namespaces the workspace's toolbar items.
+    let toolbarID: String
     @Binding var showsInspector: Bool
     @ViewBuilder let content: Content
     @ViewBuilder let sidebar: Sidebar
@@ -25,7 +27,7 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
     /// Replaces the plain sidebar toggle, e.g. with a `PanelTabSwitcher` of the
     /// sidebar's tabs. It's handed the shell's sidebar visibility.
     @ViewBuilder let sidebarMenuContent: (Binding<Bool>) -> SidebarMenu
-    @State private var columnVisibility = NavigationSplitViewVisibility.all
+    @State private var columnVisibility = NavigationSplitViewVisibility.detailOnly
     @State private var theme = AppTheme.shared
 
 
@@ -50,7 +52,7 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                         ToolbarSpacer()
                             .sharedBackgroundVisibility(.hidden)
                     }
-                    ToolbarItem(placement: .primaryAction) {
+                    ToolbarItem(id: "\(toolbarID).sidebar", placement: .primaryAction) {
                         if SidebarMenu.self != EmptyView.self {
                             sidebarMenuContent(showsSidebar)
                         } else {
@@ -65,30 +67,30 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                 .background(theme.sidePaneBackground)
         } detail: {
             content
-                .navigationSplitViewColumnWidth(min: 750, ideal: 850)
-                .toolbar(id: "editor-bar") {
-                        editorToolbar
-                }
+                .navigationSplitViewColumnWidth(min: 765, ideal: 850)
+                // Keep pane ownership without a shared AppKit customization family.
+                .toolbar { editorToolbar }
                 .toolbarRole(.editor)
         } .inspector(isPresented: $showsInspector) {
             inspector
-                .inspectorColumnWidth(min: 250, ideal: 300, max: 400)
+                .inspectorColumnWidth(250)
                 .background(theme.sidePaneBackground)
-                .toolbar(id: "inspector-bar") {
+                .toolbar {
                     if #available(macOS 26.0, *) {
                         ToolbarSpacer(.flexible)
                             .sharedBackgroundVisibility(.hidden)
                     }
                     if ExportControl.self != EmptyView.self {
-                        ToolbarItem(id: "export") {
-                            exportControl
+                        ToolbarItem(id: "\(toolbarID).export") {
+                            // Keep one native item when a workspace swaps a group for a menu.
+                            HStack(spacing: 0) { exportControl }
                         }
                     }
                     if #available(macOS 26.0, *) {
                         ToolbarSpacer(.fixed)
                             .sharedBackgroundVisibility(.hidden)
                     }
-                    ToolbarItem(id: "inspector-button") {
+                    ToolbarItem(id: "\(toolbarID).inspector") {
                         if InspectorMenu.self != EmptyView.self {
                             inspectorMenuContent
                         } else {
@@ -106,124 +108,10 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                 }
         }
         .focusedSceneValue(\.sidebarIsShown, showsSidebar)
+        .focusedSceneValue(\.inspectorIsShown, $showsInspector)
     }
-
-#if !os(macOS)
-    var oldbody: some View {
-        if #available(macOS 26.0, *) {
-            CanvasSplitView(showsSidebar: $showsSidebar, showsInspector: $showsInspector) {
-                sidebar
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(theme.sidePaneBackground)
-            } content: {
-                content
-            } inspector: {
-                inspector
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(theme.sidePaneBackground)
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    if SidebarMenu.self != EmptyView.self {
-                        sidebarMenuContent($showsSidebar)
-                    } else {
-                        Button {
-                            showsSidebar.toggle()
-                        } label: {
-                            Label(
-                                showsSidebar ? "Hide sidebar" : "Show sidebar",
-                                systemImage: "sidebar.leading"
-                            )
-                        }
-                        .help(showsSidebar ? "Hide sidebar" : "Show sidebar")
-                    }
-                }
-                ToolbarSpacer()
-                    .sharedBackgroundVisibility(.hidden)
-                if ExportControl.self != EmptyView.self {
-                    ToolbarItem {
-                        exportControl
-                        if PageColor.self != EmptyView.self {
-                            pageColor
-                        }
-                    }
-                    ToolbarSpacer(.fixed)
-                        .sharedBackgroundVisibility(.hidden)
-                    ToolbarItem {
-                        if InspectorMenu.self != EmptyView.self {
-                            inspectorMenuContent
-                        } else {
-                            Button {
-                                showsInspector.toggle()
-                            } label: {
-                                Label(
-                                    showsInspector ? "Hide inspector" : "Show inspector",
-                                    systemImage: "sidebar.trailing"
-                                )
-                            }
-                            .help(showsInspector ? "Hide inspector" : "Show inspector")
-                        }
-                    }
-                }
-            }
-        } else {
-            CanvasSplitView(showsSidebar: $showsSidebar, showsInspector: $showsInspector) {
-                sidebar
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(theme.sidePaneBackground)
-            } content: {
-                content
-            } inspector: {
-                inspector
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(theme.sidePaneBackground)
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    if SidebarMenu.self != EmptyView.self {
-                        sidebarMenuContent($showsSidebar)
-                    } else {
-                        Button {
-                            showsSidebar.toggle()
-                        } label: {
-                            Label(
-                                showsSidebar ? "Hide sidebar" : "Show sidebar",
-                                systemImage: "sidebar.leading"
-                            )
-                        }
-                        .help(showsSidebar ? "Hide sidebar" : "Show sidebar")
-                    }
-                }
-                if ExportControl.self != EmptyView.self {
-                    ToolbarItem {
-                        exportControl
-                    }
-                }
-                if PageColor.self != EmptyView.self {
-                    ToolbarItem {
-                        pageColor
-                    }
-                }
-                ToolbarItem {
-                    if InspectorMenu.self != EmptyView.self {
-                        inspectorMenuContent
-                    } else {
-                        Button {
-                            showsInspector.toggle()
-                        } label: {
-                            Label(
-                                showsInspector ? "Hide inspector" : "Show inspector",
-                                systemImage: "sidebar.trailing"
-                            )
-                        }
-                        .help(showsInspector ? "Hide inspector" : "Show inspector")
-                    }
-                }
-            }
-        }
-    }
-#endif
 }
+
 struct EmptyToolbarContent: ToolbarContent {
     var body: some ToolbarContent {}
 }
@@ -232,6 +120,7 @@ extension CanvasView where SidebarMenu == EmptyView {
     /// For workspaces with no export control and single-tab panels, which get
     /// the plain sidebar and inspector toggles.
     init(
+        toolbarID: String,
         showsInspector: Binding<Bool>,
         @ViewBuilder content: () -> Content,
         @ViewBuilder sidebar: () -> Sidebar,
@@ -241,6 +130,7 @@ extension CanvasView where SidebarMenu == EmptyView {
         @ViewBuilder inspectorMenuContent: () -> InspectorMenu
     ) {
         self.init(
+            toolbarID: toolbarID,
             showsInspector: showsInspector,
             content: content,
             sidebar: sidebar,

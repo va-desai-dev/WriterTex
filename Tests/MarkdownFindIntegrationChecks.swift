@@ -162,7 +162,7 @@ struct MarkdownFindIntegrationChecks {
         try await settle()
         precondition(FindStrings.shared.findString == "Barrett" && count(first.session) == matches)
         precondition(first.outline == original && window.firstResponder === input)
-        precondition(second.session.findMessage == nil && second.outline == original, "Search must stay in its own pane")
+        precondition(second.session.findMessage == nil && second.outline == original, "Search must stay in its own pane: message=\(String(describing: second.session.findMessage)), text=\(second.outline), expected=\(original)")
 
         let string = document.string as NSString
         first.session.performFind(.nextMatch)

@@ -71,7 +71,7 @@ final class BibLibrary: ObservableObject {
                 inboxWatch = FileWatcher(url: inbox.fileURL) { [weak self] in self?.inboxChanged() }
                 inboxWatch?.start()
             } catch {
-                lastMessage = "CiteTex inbox unavailable: \(error.localizedDescription)"
+                lastMessage = String(localized: "CiteTex inbox unavailable: \(error.localizedDescription)")
             }
             // The first project opened receives captures until another claims them.
             if Self.captureTarget == nil { Self.captureTarget = self; isCaptureTarget = true }
@@ -102,8 +102,8 @@ final class BibLibrary: ObservableObject {
     /// An open panel for a .bib anywhere on this Mac.
     func chooseOtherFile() {
         let panel = NSOpenPanel()
-        panel.title = "Choose Bibliography"
-        panel.message = "Choose the .bib file this project cites from."
+        panel.title = String(localized: "Choose Bibliography")
+        panel.message = String(localized: "Choose the .bib file this project cites from.")
         panel.allowedContentTypes = [UTType(filenameExtension: "bib") ?? .plainText, .plainText]
         panel.directoryURL = fileURL?.deletingLastPathComponent() ?? projectRoot
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -148,7 +148,7 @@ final class BibLibrary: ObservableObject {
             } catch {
                 guard url == fileURL else { return }
                 document = nil
-                lastMessage = "Could not read \(url.lastPathComponent): \(error.localizedDescription)"
+                lastMessage = String(localized: "Could not read \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
     }
@@ -160,9 +160,7 @@ final class BibLibrary: ObservableObject {
             do {
                 try await self.apply { doc in
                     let n = doc.remove(ids: ids)
-                    // Plain text: a String shown with Text(_:) is verbatim, so
-                    // ^[…](inflect: true) markup would appear literally.
-                    return n > 0 ? "Removed \(n) \(n == 1 ? "entry" : "entries")." : nil
+                    return n > 0 ? String(localized: "Removed \(n) entries.") : nil
                 }
             } catch {
                 self.lastMessage = error.localizedDescription
@@ -177,8 +175,8 @@ final class BibLibrary: ObservableObject {
             do {
                 try await self.apply { doc in
                     doc.replace(id: id, expected: original, with: replacement)
-                        ? "Saved @\(id)."
-                        : "@\(id) changed on disk; reopen it to edit."
+                        ? String(localized: "Saved @\(id).")
+                        : String(localized: "@\(id) changed on disk; reopen it to edit.")
                 }
             } catch {
                 self.lastMessage = error.localizedDescription
@@ -244,7 +242,7 @@ final class BibLibrary: ObservableObject {
         enqueue {
             guard let inbox = self.inbox else { return }
             guard self.fileURL != nil else {
-                self.lastMessage = "Choose a .bib file to receive captured citations."
+                self.lastMessage = String(localized: "Choose a .bib file to receive captured citations.")
                 return
             }
             do {
@@ -253,7 +251,7 @@ final class BibLibrary: ObservableObject {
                 try await self.apply { doc in doc.append(captured).summary }
                 try inbox.discard(keys: Set(captured.map(\.id)))
             } catch {
-                self.lastMessage = "Could not add captures: \(error.localizedDescription)"
+                self.lastMessage = String(localized: "Could not add captures: \(error.localizedDescription)")
             }
             self.refreshPending()
         }

@@ -18,45 +18,22 @@ struct PanelTabSwitcher<Tab: Hashable & Identifiable, TabLabel: View>: View {
     @ViewBuilder let tabLabel: (Tab) -> TabLabel
 
     var body: some View {
-        if #available(macOS 27.0, *) {
-            Picker(panelName, selection: pickerSelection) {
-                ForEach(tabs) { tab in
+        ControlGroup {
+            ForEach(tabs) { tab in
+                Toggle(isOn: Binding(
+                    get: { isShown && selection == tab },
+                    set: { shown in
+                        if shown { selection = tab }
+                        isShown = shown
+                    }
+                )) {
                     tabLabel(tab)
-                        .tag(Optional(tab))
                 }
-            }
-            .labelsHidden()
-            .pickerStyle(.tabs)
-            .accessibilityLabel(panelName)
-        } else {
-            Picker(panelName, selection: pickerSelection) {
-                ForEach(tabs) { tab in
-                    tabLabel(tab)
-                        .tag(Optional(tab))
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .accessibilityLabel(panelName)
-        }
-    }
-
-    private var pickerSelection: Binding<Tab?> {
-        Binding {
-            isShown ? selection : nil
-        } set: { newValue in
-            if let newValue {
-                if isShown && newValue == selection {
-                    // Clicking the already-active tab hides the inspector
-                    isShown = false
-                } else {
-                    selection = newValue
-                    isShown = true
-                }
-            } else {
-                isShown = false
             }
         }
+        .controlGroupStyle(.navigation)
+        .toggleStyle(.button)
+        .labelsHidden()
+        .accessibilityLabel(panelName)
     }
 }
-

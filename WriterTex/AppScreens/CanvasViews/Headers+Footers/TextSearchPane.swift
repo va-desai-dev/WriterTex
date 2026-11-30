@@ -17,7 +17,7 @@ struct EditorFindBar: View {
             VStack(spacing: 4) {
                 PaneBar(edge: .top, showsDivider: false) {
                     modeMenu
-                    FindField(text: $strings.findString, placeholder: "Find",
+                    FindField(text: $strings.findString, placeholder: String(localized: "Find"),
                               identifier: "editor.search.query",
                               message: session.findMessage,
                               focusRequest: session.findFocusRequest + findFocus,
@@ -40,7 +40,7 @@ struct EditorFindBar: View {
                 }
                 if showsReplace {
                     PaneBar(edge: .top, showsDivider: false) {
-                        FindField(text: $strings.replacementString, placeholder: "Replace with",
+                        FindField(text: $strings.replacementString, placeholder: String(localized: "Replace with"),
                                   identifier: "search.replacement",
                                   focusRequest: replaceFocus,
                                   onSubmit: { session.performFind(.replaceAndFind) },

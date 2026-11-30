@@ -16,14 +16,15 @@ nonisolated extension UTType {
 /// appearance or theme. The text color is the Body style's; see `DocumentStyles`.
 nonisolated struct PageColors: Codable, Hashable, Sendable {
     var page: String?
+    var highlight: String?
 
-    var isEmpty: Bool { page == nil }
+    var isEmpty: Bool { page == nil && highlight == nil }
 }
 
 /// A paragraph style a manuscript can redefine, as in a word processor's
 /// styles pane. Lists and tables are body text.
 nonisolated enum ParagraphStyleKey: String, Codable, CodingKeyRepresentable, CaseIterable, Sendable {
-    case body, heading1, heading2, heading3, heading4, heading5, heading6, quote
+    case body, heading1, heading2, heading3, heading4, heading5, heading6, quote, code
 
     var title: String {
         switch self {
@@ -35,6 +36,7 @@ nonisolated enum ParagraphStyleKey: String, Codable, CodingKeyRepresentable, Cas
         case .heading5: String(localized: "Heading 5", comment: "Paragraph style.")
         case .heading6: String(localized: "Heading 6", comment: "Paragraph style.")
         case .quote: String(localized: "Block Quote", comment: "Paragraph style.")
+            case .code: String(localized: "Code Block", comment: "Paragraph style.")
         }
     }
 
@@ -49,6 +51,8 @@ nonisolated enum ParagraphStyleKey: String, Codable, CodingKeyRepresentable, Cas
         case .heading4: 4
         case .heading5: 5
         case .heading6: 6
+            case .code:
+                0
         }
     }
 
@@ -69,6 +73,7 @@ nonisolated enum ParagraphStyleKey: String, Codable, CodingKeyRepresentable, Cas
 /// What a manuscript changes about one paragraph style. Nil keeps WriterTex's
 /// own: the system font, the role's color, left alignment.
 nonisolated struct ParagraphStyleOverride: Codable, Hashable, Sendable {
+    var capitalization: ManuscriptStyle.Capitalization?
     var fontFamily: String?
     /// Point size; absent keeps the level preset.
     var fontSize: CGFloat?
@@ -82,14 +87,18 @@ nonisolated struct ParagraphStyleOverride: Codable, Hashable, Sendable {
     var bold: Bool?
     var italic: Bool?
     var strikethrough: Bool?
+    var underline: Bool?
+    var subScript: Bool?
+    var superScript: Bool?
 
     var isEmpty: Bool {
-        fontFamily == nil && fontSize == nil && color == nil && alignment == nil && bold == nil && italic == nil && strikethrough == nil
+        capitalization == nil && fontFamily == nil && fontSize == nil && color == nil && alignment == nil && bold == nil && italic == nil && strikethrough == nil && underline == nil && subScript == nil && superScript == nil
     }
 
     /// Whether these, a run's own choices, set anything apart from `style`.
     func differs(from style: Self) -> Bool {
-        (fontFamily != nil && fontFamily != style.fontFamily)
+        (capitalization != nil && capitalization != (style.capitalization ?? .asTyped))
+            || (fontFamily != nil && fontFamily != style.fontFamily)
             || (fontSize != nil && fontSize != style.fontSize)
             || (color != nil && color != style.color)
             || differsInAlignment(from: style)

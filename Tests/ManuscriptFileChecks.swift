@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
+import Vision
 @testable import WriterTex
 
 /// A `.wrtx` manuscript as a document: what it saves, and the one .bib it
@@ -9,6 +10,7 @@ import UniformTypeIdentifiers
 @main
 struct ManuscriptFileChecks {
     @MainActor static func main() async throws {
+        setbuf(stdout, nil)
         var failures = 0
         func check(_ condition: Bool, _ label: String) {
             print("\(condition ? "PASS" : "FAIL"): \(label)")
@@ -99,7 +101,7 @@ struct ManuscriptFileChecks {
         // Manuscripts written before the link existed.
         let older = try ManuscriptDocument.encode(NSAttributedString(string: "Hello"))
         check(ManuscriptDocument.bibliography(in: older) == nil, "An older manuscript opens with no bibliography")
-        let linked = try ManuscriptDocument.linking(older, to: nil)
+        let linked = try ManuscriptDocument.linking(older, to: nil, page: PageColors(), styles: DocumentStyles())
         check(try ManuscriptDocument.decode(linked, using: MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen))).string == "Hello",
               "Relinking leaves the text alone")
 
@@ -129,9 +131,17 @@ struct ManuscriptFileChecks {
         manuscriptWindow.close()
 
         let notebookWindow = mount(NotebookWindow(file: NotebookFile(), fileURL: nil))
-        try await settle { views(in: notebookWindow.contentView!).contains { $0 is NSTextField } }
-        check(views(in: notebookWindow.contentView!).contains { $0 is NSTextField },
-              "A new notebook window shows the notebook, not a blank pane")
+        // SwiftUI's empty-state text is drawn directly, not backed by NSTextField.
+        try await Task.sleep(for: .milliseconds(500))
+        let content = notebookWindow.contentView!
+        let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        let recognition = VNRecognizeTextRequest()
+        recognition.recognitionLevel = .accurate
+        try VNImageRequestHandler(cgImage: bitmap.cgImage!, options: [:]).perform([recognition])
+        let visibleText = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        check(visibleText.localizedCaseInsensitiveContains("No Analysis Steps"),
+              "A new notebook window renders its empty state, not a blank pane: \(visibleText)")
         notebookWindow.close()
 
         precondition(failures == 0, "\(failures) manuscript file checks failed")

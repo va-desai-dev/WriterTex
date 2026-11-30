@@ -80,7 +80,7 @@ struct BibliographyInspectorChecks {
 
         for width in [260.0, 300.0] {
             // Rendered in dark mode, the harder case for contrast.
-            let view = BibliographyInspector(library: library, onChooseFile: {}, onCreateFile: {})
+            let view = BibliographyInspector(library: library, manuscript: FileBrowserModel(), onChooseFile: {}, onCreateFile: {})
                 .environment(\.colorScheme, .dark)
             let host = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 650),

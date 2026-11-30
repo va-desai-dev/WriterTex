@@ -32,7 +32,27 @@ final class MarkdownRichTextView: NSTextView {
     var onInsertCitation: (() -> Void)?
     /// Hands the document styles Update Style redefined to whoever saves them.
     var onStylesChange: ((DocumentStyles) -> Void)?
-
+    var textZoomScale: CGFloat { document.style.textZoom }
+    /// Restyle rendered fonts, keeping semantic sizes and page geometry fixed.
+    func setTextZoom(_ newScale: CGFloat) {
+        guard newScale.isFinite else { return }
+        let scale = min(max(newScale, 0.5), 3)
+        guard scale != textZoomScale, let storage = textStorage else { return }
+        let canonical = ManuscriptDocument.unscaled(storage)
+        var typing = ManuscriptDocument.unscaled(NSAttributedString(string: "X", attributes: typingAttributes))
+            .attributes(at: 0, effectiveRange: nil)
+        document.style.textZoom = scale
+        storage.beginEditing()
+        canonical.enumerateAttributes(in: NSRange(location: 0, length: canonical.length)) { original, range, _ in
+            var displayed = original
+            document.style.applyTextZoom(to: &displayed)
+            storage.setAttributes(displayed, range: range)
+        }
+        storage.endEditing()
+        document.style.applyTextZoom(to: &typing)
+        typingAttributes = typing
+        needsDisplay = true
+    }
 
     // SwiftUI updates elsewhere in the window can leave the arrow showing over
     // the text. The text view's own tracking area has the last word on its cursor.
@@ -49,47 +69,6 @@ final class MarkdownRichTextView: NSTextView {
         super.mouseMoved(with: event)
         setCursor(for: event)
     }
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-
-        if let window = self.window {
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(handleWindowDidBecomeKey),
-                name: NSWindow.didBecomeKeyNotification,
-                object: window
-            )
-        }
-        refreshScrollGeometry()
-        DispatchQueue.main.async { [weak self] in
-             guard let self, let tc = self.textContainer, let lm = self.layoutManager else { return }
-             let usableWidth = max(100, self.frame.size.width - (self.textContainerInset.width * 2))
-             tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
-             lm.textContainerChangedGeometry(tc)
-         }
-    }
-
-    @objc private func handleWindowDidBecomeKey() {
-        refreshScrollGeometry()
-    }
-
-    private func refreshScrollGeometry() {
-        guard let scrollView = enclosingScrollView,
-              let container = textContainer,
-              let lm = layoutManager else { return }
-
-        let contentSize = scrollView.contentSize
-        if contentSize.width > 0 {
-            let usableWidth = max(100, contentSize.width - (textContainerInset.width * 2))
-            container.containerSize = NSSize(width: usableWidth, height: CGFloat.greatestFiniteMagnitude)
-            lm.textContainerChangedGeometry(container)
-            lm.ensureLayout(for: container)
-            sizeToFit()
-        }
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-
     private func setCursor(for event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard visibleRect.contains(point) else { return }
@@ -117,6 +96,12 @@ final class MarkdownRichTextView: NSTextView {
 
     override func didChangeText() {
         returnRow = nil
+        // Undo may restore fonts captured at another accessibility scale.
+        if undoManager?.isUndoing == true || undoManager?.isRedoing == true, let storage = textStorage {
+            storage.beginEditing()
+            document.style.restyle(storage, in: NSRange(location: 0, length: storage.length))
+            storage.endEditing()
+        }
         super.didChangeText()
         // A paragraph break can move smaller text beyond AppKit's dirty region.
         // Repaint after the edit, allowing layout of the visible text. Expanding
@@ -140,17 +125,23 @@ final class MarkdownRichTextView: NSTextView {
         let changed = drawn(Self.colors(of: old)) != drawn(Self.colors(of: palette))
         guard changed || !hasPalette else { return }
         hasPalette = true
+        backgroundColor = palette.page
         insertionPointColor = palette.bodyText
         linkTextAttributes = [.foregroundColor: palette.link, .cursor: NSCursor.pointingHand]
         guard changed, let storage = textStorage else { return }
         var style = MarkdownStyleSheet(theme: palette, manuscript: document.style.manuscript, medium: document.style.medium)
         style.codeBackground = document.style.codeBackground
         style.styles = document.style.styles
+        style.textZoom = textZoomScale
         document.style = style
         storage.beginEditing()
         style.recolor(storage, in: NSRange(location: 0, length: storage.length))
         storage.endEditing()
         typingAttributes[.foregroundColor] = style.color(for: typingAttributes)
+        let inline = MarkdownInlineStyle(typingAttributes)
+        if inline.contains(.highlight), !inline.contains(.code) {
+            typingAttributes[.backgroundColor] = style.highlightColor(for: typingAttributes)
+        }
     }
 
     /// Follows the document's redefined styles. Fonts and alignment change with
@@ -192,7 +183,8 @@ final class MarkdownRichTextView: NSTextView {
             let own = Self.overrides(in: attributes)
             let inherited = style.traits(of: key)
             let effective = MarkdownInlineStyle(attributes).effective(inherited: inherited)
-            if (own.fontFamily != nil && own.fontFamily != style.styles[key].fontFamily)
+            if (own.capitalization != nil && own.capitalization != (style.styles[key].capitalization ?? .asTyped))
+                || (own.fontFamily != nil && own.fontFamily != style.styles[key].fontFamily)
                 || (own.fontSize != nil && own.fontSize != style.fontSize(for: attributes.filter { $0.key != .manuscriptFontSize }))
                 || (own.color != nil && own.color != style.color(of: key).sRGBColorCode)
                 || own.differsInAlignment(from: style.styles[key])
@@ -205,7 +197,8 @@ final class MarkdownRichTextView: NSTextView {
 
     /// What a run sets apart from its paragraph style.
     private static func overrides(in attributes: [NSAttributedString.Key: Any]) -> ParagraphStyleOverride {
-        ParagraphStyleOverride(fontFamily: attributes[.manuscriptFont] as? String,
+        ParagraphStyleOverride(capitalization: (attributes[.manuscriptCapitalization] as? String).flatMap(ManuscriptStyle.Capitalization.init(rawValue:)),
+                               fontFamily: attributes[.manuscriptFont] as? String,
                                fontSize: attributes[.manuscriptFontSize] as? CGFloat,
                                color: attributes[.manuscriptColor] as? String,
                                alignment: attributes[.manuscriptAlignment] as? Int)
@@ -220,12 +213,14 @@ final class MarkdownRichTextView: NSTextView {
             let key = MarkdownStyleSheet.styleKey(for: attributes)
             let traits = MarkdownInlineStyle(attributes).effective(inherited: document.style.traits(of: key))
             let value = ParagraphStyleOverride(
+                capitalization: document.style.capitalization(for: attributes),
                 fontFamily: document.style.fontFamily(for: attributes),
                 fontSize: document.style.fontSize(for: attributes),
                 color: document.style.color(for: attributes).sRGBColorCode,
                 alignment: (attributes[.paragraphStyle] as? NSParagraphStyle)?.alignment.rawValue,
                 bold: traits.contains(.strong), italic: traits.contains(.emphasis),
-                strikethrough: traits.contains(.strikethrough))
+                strikethrough: traits.contains(.strikethrough), underline: traits.contains(.underline),
+                subScript: traits.contains(.subScript), superScript: traits.contains(.superScript))
             if let first, first != value { uniform = false }
             first = value
         }
@@ -241,6 +236,7 @@ final class MarkdownRichTextView: NSTextView {
               let storage = textStorage else { return }
         var styles = document.style.styles
         var defined = styles[key]
+        if let rule = selection.overrides.capitalization { defined.capitalization = rule }
         if let family = selection.overrides.fontFamily { defined.fontFamily = family }
         if let size = selection.overrides.fontSize { defined.fontSize = size }
         if let color = selection.overrides.color { defined.color = color }
@@ -251,34 +247,39 @@ final class MarkdownRichTextView: NSTextView {
         styles[key] = defined
         let selected = selectedRange()
         let range = NSRange(location: 0, length: storage.length)
-        // Register the pre-change text once. Both override cleanup and style
-        // metadata belong to this undo step, and TextKit sees only the final edit.
+        let changed = NSMutableAttributedString(attributedString: storage)
+        // Drop explicit sizes that merely duplicate the old level default.
+        storage.enumerateAttributes(in: range) { attributes, subrange, _ in
+            guard MarkdownStyleSheet.styleKey(for: attributes) == key,
+                  let size = attributes[.manuscriptFontSize] as? CGFloat else { return }
+            let inherited = document.style.fontSize(for: attributes.filter { $0.key != .manuscriptFontSize })
+            if size == inherited { changed.removeAttribute(.manuscriptFontSize, range: subrange) }
+        }
+        var sheet = document.style
+        sheet.styles = styles
+        sheet.restyle(changed, in: range)
+        sheet.recolor(changed, in: range)
+        if selected.length > 0 {
+            let cleaned = clearingOverrides(in: changed.attributedSubstring(from: selected), .matchingStyle, using: sheet)
+            changed.replaceCharacters(in: selected, with: cleaned)
+        }
+        let mapped = MarkdownTextCase.apply(to: changed, range: range, style: sheet, selection: selected)
         breakUndoCoalescing()
         let manager = undoManager
         manager?.beginUndoGrouping()
         defer { manager?.endUndoGrouping() }
-        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        // Supply the new string so native Undo tracks Unicode length changes,
+        // in addition to the style's attributes and document metadata.
+        guard shouldChangeText(in: range, replacementString: changed.string) else { return }
+        document.style = sheet
         storage.beginEditing()
-        // Old documents may explicitly store the old level size. Those runs
-        // already follow the style visually and must follow its next size too.
-        let original = NSAttributedString(attributedString: storage)
-        original.enumerateAttributes(in: range) { attributes, subrange, _ in
-            guard MarkdownStyleSheet.styleKey(for: attributes) == key,
-                  let size = attributes[.manuscriptFontSize] as? CGFloat else { return }
-            let inherited = document.style.fontSize(for: attributes.filter { $0.key != .manuscriptFontSize })
-            if size == inherited { storage.removeAttribute(.manuscriptFontSize, range: subrange) }
-        }
-        updateStyles(styles)
-        if selected.length > 0 {
-            let cleaned = clearingOverrides(in: storage.attributedSubstring(from: selected), .matchingStyle)
-            cleaned.enumerateAttributes(in: NSRange(location: 0, length: cleaned.length)) { attributes, subrange, _ in
-                storage.setAttributes(attributes, range: NSRange(location: selected.location + subrange.location, length: subrange.length))
-            }
-        } else {
+        storage.setAttributedString(changed)
+        storage.endEditing()
+        setSelectedRange(mapped)
+        if selected.length == 0 {
             typingAttributes = clearingOverrides(in: NSAttributedString(string: "X", attributes: typingAttributes), .matchingStyle)
                 .attributes(at: 0, effectiveRange: nil)
         }
-        storage.endEditing()
         onStylesChange?(styles)
         didChangeText()
         breakUndoCoalescing()
@@ -289,6 +290,9 @@ final class MarkdownRichTextView: NSTextView {
         MarkdownInlineStyle.strong.rawValue: \.bold,
         MarkdownInlineStyle.emphasis.rawValue: \.italic,
         MarkdownInlineStyle.strikethrough.rawValue: \.strikethrough,
+        MarkdownInlineStyle.underline.rawValue: \.underline,
+        MarkdownInlineStyle.subScript.rawValue: \.subScript,
+        MarkdownInlineStyle.superScript.rawValue: \.superScript,
     ]
 
     /// Returns selected text (or typing attributes at the caret) to its style.
@@ -300,10 +304,10 @@ final class MarkdownRichTextView: NSTextView {
 
     /// `text` restyled without its overrides: every one, or only those its
     /// paragraph style now carries anyway.
-    private func clearingOverrides(in text: NSAttributedString, _ clearing: OverrideClearing) -> NSAttributedString {
+    private func clearingOverrides(in text: NSAttributedString, _ clearing: OverrideClearing, using sheet: MarkdownStyleSheet? = nil) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: text)
         let range = NSRange(location: 0, length: result.length)
-        let style = document.style
+        let style = sheet ?? document.style
         text.enumerateAttributes(in: range) { attributes, subrange, _ in
             let defined = style.styles[MarkdownStyleSheet.styleKey(for: attributes)]
             let own = Self.overrides(in: attributes)
@@ -319,6 +323,9 @@ final class MarkdownRichTextView: NSTextView {
             var updated = attributes
             inline.store(in: &updated)
             result.setAttributes(updated, range: subrange)
+            if own.capitalization != nil, all || own.capitalization == (defined.capitalization ?? .asTyped) {
+                result.removeAttribute(.manuscriptCapitalization, range: subrange)
+            }
             if own.fontFamily != nil, all || own.fontFamily == defined.fontFamily {
                 result.removeAttribute(.manuscriptFont, range: subrange)
             }
@@ -338,7 +345,7 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     private static func colors(of palette: ManuscriptPalette) -> [NSColor] {
-        [palette.bodyText, palette.mutedText, palette.link, palette.strikethroughColor, palette.highlightColor]
+        [palette.bodyText, palette.mutedText, palette.link, palette.strikethroughColor, palette.highlightColor, palette.page]
     }
 
     private func drawn(_ colors: [NSColor]) -> [NSColor?] {
@@ -352,7 +359,35 @@ final class MarkdownRichTextView: NSTextView {
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
         let shortcutEligible = !isPasting && !hasMarkedText() && selectedRange().length == 0
             && (replacementRange.location == NSNotFound || replacementRange == selectedRange())
-        super.insertText(insertString, replacementRange: replacementRange)
+        var insertion = insertString
+        let incoming = (insertString as? NSAttributedString)
+            ?? (insertString as? String).map { NSAttributedString(string: $0, attributes: typingAttributes) }
+        if let incoming {
+            var needsCase = false
+            incoming.enumerateAttributes(in: NSRange(location: 0, length: incoming.length)) { attributes, _, _ in
+                if MarkdownTextCase.supports(attributes), document.style.capitalization(for: attributes) != .asTyped { needsCase = true }
+            }
+            if needsCase {
+                let replaced = replacementRange.location == NSNotFound ? (hasMarkedText() ? markedRange() : selectedRange()) : replacementRange
+                // Only the preceding word is needed to continue Title Case;
+                // do not copy or re-case a manuscript on every keystroke.
+                let source = string as NSString
+                var prefixStart = replaced.location
+                if replaced.location > 0 {
+                    source.enumerateSubstrings(in: NSRange(location: 0, length: replaced.location),
+                        options: [.byWords, .reverse, .substringNotRequired]) { _, word, _, stop in
+                        prefixStart = word.location
+                        stop.pointee = true
+                    }
+                }
+                let contextual = NSMutableAttributedString(string: source.substring(with: NSRange(location: prefixStart, length: replaced.location - prefixStart)))
+                let inserted = NSRange(location: contextual.length, length: incoming.length)
+                contextual.append(incoming)
+                let mapped = MarkdownTextCase.apply(to: contextual, range: inserted, style: document.style, selection: inserted)
+                insertion = contextual.attributedSubstring(from: mapped)
+            }
+        }
+        super.insertText(insertion, replacementRange: replacementRange)
         guard shortcutEligible, let typed = insertString as? String, typed.utf16.count == 1,
               !hasMarkedText(), let storage = textStorage,
               let shortcut = document.typingShortcut(in: storage, at: selectedRange().location, typed: typed) else { return }
@@ -394,7 +429,6 @@ final class MarkdownRichTextView: NSTextView {
         // The chosen font and color carry on, as they do in a word processor.
         if let family = typingAttributes[.manuscriptFont] {
             body[.manuscriptFont] = family
-            body[.font] = document.style.font(for: body)
         }
         if let color = typingAttributes[.manuscriptColor] {
             body[.manuscriptColor] = color
@@ -406,6 +440,7 @@ final class MarkdownRichTextView: NSTextView {
             style.textBlocks = paragraph.textBlocks
             body[.paragraphStyle] = style
         }
+        document.style.apply(to: &body)
         let paragraph = (string as NSString).paragraphRange(for: selectedRange())
         if paragraph.length <= 1, shouldChangeText(in: paragraph, replacementString: nil) {
             storage.setAttributes(body, range: paragraph)
@@ -528,11 +563,7 @@ final class MarkdownRichTextView: NSTextView {
         replace(range, with: replacement)
         setSelectedRange(NSRange(location: tableStart, length: 0))
         typingAttributes = storage.attributes(at: tableStart, effectiveRange: nil)
-        if let tc = textContainer, let lm = layoutManager {
-            let usableWidth = max(100, frame.size.width - (textContainerInset.width * 2))
-            tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
-            lm.textContainerChangedGeometry(tc)
-        }
+
     }
 
     /// The alignment of the caret's column, read from its cell.
@@ -566,20 +597,6 @@ final class MarkdownRichTextView: NSTextView {
             }
         }
     }
-
-    // Add this inside `class MarkdownRichTextView` in MarkdownRichTextView.swift:
-    override func setFrameSize(_ newSize: NSSize) {
-        let oldWidth = frame.size.width
-        super.setFrameSize(newSize)
-
-        // Whenever SwiftUI or a sidebar changes the editor's width, sync NSTextContainer & NSTextTable immediately
-        if abs(newSize.width - oldWidth) > 0.5, let tc = textContainer, let lm = layoutManager {
-            let usableWidth = max(100, newSize.width - (textContainerInset.width * 2))
-            tc.containerSize = NSSize(width: usableWidth, height: tc.containerSize.height)
-            lm.textContainerChangedGeometry(tc)
-        }
-    }
-
 
     /// Rebuilds the table around the caret with `change` applied to its cells,
     /// alignments and the caret's cell, as one undo step, keeping every other
@@ -813,7 +830,24 @@ final class MarkdownRichTextView: NSTextView {
         scrollRangeToVisible(selectedRange())
     }
 
-    func setInlineStyle(_ inline: MarkdownInlineStyle, enabled: Bool) {
+    /// Nil for an unhighlighted or mixed-color selection.
+    var selectedHighlightColor: String? {
+        func color(_ attributes: [NSAttributedString.Key: Any]) -> String? {
+            let inline = MarkdownInlineStyle(attributes)
+            guard inline.contains(.highlight), !inline.contains(.code) else { return nil }
+            return document.style.highlightColor(for: attributes).sRGBColorCode
+        }
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return color(typingAttributes) }
+        var colors = Set<String?>()
+        storage.enumerateAttributes(in: range) { attributes, _, stop in
+            colors.insert(color(attributes))
+            if colors.count > 1 { stop.pointee = true }
+        }
+        return colors.count == 1 ? colors.first! : nil
+    }
+
+    func setInlineStyle(_ inline: MarkdownInlineStyle, enabled: Bool, highlightColor: String? = nil) {
         let range = selectedRange()
         if inline.contains(.code), enabled, !canMakeCode(range) { return }
         func updating(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
@@ -826,8 +860,19 @@ final class MarkdownRichTextView: NSTextView {
             if !enabled {
                 current.formUnion(MarkdownInlineStyle(rawValue: inline.intersection(inherited).rawValue << 8))
             }
+            if enabled, !inline.intersection([.subScript, .superScript]).isEmpty {
+                let opposite: MarkdownInlineStyle = inline.contains(.superScript) ? .subScript : .superScript
+                current.remove(opposite)
+                if inherited.contains(opposite) {
+                    current.insert(MarkdownInlineStyle(rawValue: opposite.rawValue << 8))
+                }
+            }
             // Code paints its own background, so it replaces a highlight.
             if enabled, inline.contains(.code) { current.remove(.highlight) }
+            if enabled, inline.contains(.highlight), let highlightColor {
+                updated[.manuscriptHighlightColor] = highlightColor
+            }
+            if !current.contains(.highlight) { updated[.manuscriptHighlightColor] = nil }
             current.store(in: &updated)
             document.style.apply(to: &updated)
             return updated
@@ -856,6 +901,34 @@ final class MarkdownRichTextView: NSTextView {
             if families.count > 1 { stop.pointee = true }
         }
         return (families.first ?? nil, families.count > 1)
+    }
+
+    var selectedCapitalization: ManuscriptStyle.Capitalization? {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return document.style.capitalization(for: typingAttributes) }
+        var rules = Set<ManuscriptStyle.Capitalization>()
+        storage.enumerateAttributes(in: range) { attributes, _, _ in
+            if MarkdownTextCase.supports(attributes) { rules.insert(document.style.capitalization(for: attributes)) }
+        }
+        return rules.count == 1 ? rules.first : nil
+    }
+
+    func setCapitalization(_ rule: ManuscriptStyle.Capitalization) {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else {
+            guard MarkdownTextCase.supports(typingAttributes) else { return }
+            typingAttributes[.manuscriptCapitalization] = rule.rawValue
+            return
+        }
+        let changed = NSMutableAttributedString(attributedString: storage)
+        storage.enumerateAttributes(in: range) { attributes, run, _ in
+            guard MarkdownTextCase.supports(attributes) else { return }
+            let inherited = document.style.styles[MarkdownStyleSheet.styleKey(for: attributes)].capitalization ?? .asTyped
+            if rule == inherited { changed.removeAttribute(.manuscriptCapitalization, range: run) }
+            else { changed.addAttribute(.manuscriptCapitalization, value: rule.rawValue, range: run) }
+        }
+        let mapped = MarkdownTextCase.apply(to: changed, range: range, style: document.style, selection: range)
+        if replace(range, with: changed.attributedSubstring(from: mapped)) { setSelectedRange(mapped) }
     }
 
     /// Effective size, including the level default; nil means mixed sizes.
@@ -966,6 +1039,10 @@ final class MarkdownRichTextView: NSTextView {
     var quoteSelection: (isQuoted: Bool, containsQuote: Bool, canApply: Bool) {
         document.quoteSelection(in: formattingSelection)
     }
+    var codeSelection: (isCode: Bool, containsCode: Bool, canApply: Bool) {
+        document.codeSelection(in: formattingSelection)
+    }
+
 
     var currentParagraphAlignment: NSTextAlignment? {
         var alignments = Set<Int>()
@@ -1004,6 +1081,12 @@ final class MarkdownRichTextView: NSTextView {
         formatParagraphs { document.applyingQuote(enabled, to: $0) }
     }
 
+    func setCodeBlock(_ enabled: Bool) {
+        let code = codeSelection
+        guard code.canApply, enabled ? !code.isCode : code.containsCode else { return }
+        formatParagraphs { document.applyingCode(enabled, to: $0) }
+    }
+
     /// Paragraph styles share the same selection-preserving native undo path.
     private func formatParagraphs(selectionOnly: Bool = false, _ transform: (NSAttributedString) -> NSAttributedString) {
         guard let storage = textStorage else { return }
@@ -1012,9 +1095,18 @@ final class MarkdownRichTextView: NSTextView {
         let source = selectionOnly
             ? (range.length > 0 ? storage.attributedSubstring(from: range) : NSAttributedString(string: "X", attributes: typingAttributes))
             : selectedParagraphs
-        let formatted = transform(source)
+        let formatted = NSMutableAttributedString(attributedString: transform(source))
+        let localSelection = NSRange(location: max(0, selection.location - range.location), length: selection.length)
+        let mapped = MarkdownTextCase.apply(to: formatted, range: NSRange(location: 0, length: formatted.length),
+                                            style: document.style, selection: localSelection)
         guard range.length > 0 else {
             typingAttributes = formatted.attributes(at: 0, effectiveRange: nil)
+            return
+        }
+        if formatted.string != source.string {
+            if replace(range, with: formatted) {
+                setSelectedRange(NSRange(location: range.location + mapped.location, length: mapped.length))
+            }
             return
         }
         breakUndoCoalescing()
@@ -1026,10 +1118,6 @@ final class MarkdownRichTextView: NSTextView {
         storage.endEditing()
         didChangeText()
         breakUndoCoalescing()
-        if let lm = layoutManager, let tc = textContainer {
-             lm.textContainerChangedGeometry(tc)
-             lm.invalidateDisplay(forCharacterRange: range)
-         }
 
         if selection.length == 0 {
             typingAttributes = storage.attributes(at: min(selection.location, storage.length - 1), effectiveRange: nil)
@@ -1064,6 +1152,7 @@ final class MarkdownRichTextView: NSTextView {
     func setBodyStyle() {
         if listSelection.containsList { setListKind(nil) }
         setBlockQuote(false)
+        setCodeBlock(false)
         setHeadingLevel(0)
     }
     /// Preserve rich manuscript styles and images between editors alongside
@@ -1109,6 +1198,12 @@ final class MarkdownRichTextView: NSTextView {
         if type == Self.manuscriptPasteboardType {
             guard let storage = textStorage, selectedRange().length > 0,
                   let data = try? ManuscriptDocument.encode(storage.attributedSubstring(from: selectedRange())) else { return false }
+            return pboard.setData(data, forType: type)
+        }
+        if let documentType = Self.richPasteboardTypes[type.rawValue], let storage = textStorage {
+            let text = ManuscriptDocument.unscaled(storage.attributedSubstring(from: selectedRange()))
+            guard let data = try? text.data(from: NSRange(location: 0, length: text.length),
+                                            documentAttributes: [.documentType: documentType]) else { return false }
             return pboard.setData(data, forType: type)
         }
         guard type == .string || type.rawValue == "NSStringPboardType" else {

@@ -32,18 +32,18 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     /// the JavaScript side. Returns a small dictionary the popup can show.
     private func handle(_ message: Any?) -> [String: Any] {
         guard let message else {
-            return ["ok": false, "error": "No message payload."]
+            return ["ok": false, "error": String(localized: "No message payload.")]
         }
 
         let payload = (message as? [String: Any])?["citations"] ?? message
         let records: Any = (payload is [Any]) ? payload : [payload]
 
         guard JSONSerialization.isValidJSONObject(records) else {
-            return ["ok": false, "error": "Message was not valid JSON."]
+            return ["ok": false, "error": String(localized: "Message was not valid JSON.")]
         }
         guard let inbox = CiteTexInbox(appGroup: CiteTexInbox.writerTexAppGroup) else {
             return ["ok": false, "error":
-                "Shared container unavailable. The app and extension must be signed by the same team and list the same App Group."]
+                String(localized: "Shared container unavailable. The app and extension must be signed by the same team and list the same App Group.")]
         }
 
         do {
@@ -54,8 +54,8 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
             let keys = citations.map { "@" + $0.id }.joined(separator: ", ")
             let summary = waiting > citations.count
-                ? "Queued \(keys) — \(waiting) waiting for a .bib in WriterTex."
-                : "Sent \(keys) to WriterTex."
+                ? String(localized: "Queued \(keys) — \(waiting) waiting for a .bib in WriterTex.")
+                : String(localized: "Sent \(keys) to WriterTex.")
             os_log(.default, "CiteTex queued: %{public}@", keys)
             return ["ok": true, "summary": summary, "keys": citations.map(\.id), "waiting": waiting]
         } catch {

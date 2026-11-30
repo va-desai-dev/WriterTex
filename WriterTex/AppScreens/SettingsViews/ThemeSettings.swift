@@ -276,7 +276,6 @@ struct EditorThemeControls: View {
             Section {
                 ForEach(EditorThemeSlot.appSlots) { row(for: $0) }
                 ForEach(EditorThemeSlot.diffSlots) { row(for: $0) }
-                Toggle("Gradient Background", isOn: $gradientBackground)
             } header: {
                 HStack {
                     Text("App Theme")

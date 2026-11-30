@@ -70,6 +70,169 @@ struct WordFontMenu: View {
     }
 }
 
+struct TextZoomer: View {
+    let session: EditorSession
+
+    enum ZoomLvl: CGFloat, CaseIterable, Sendable, Hashable, Identifiable {
+        case minimum = 0.5
+        case standard = 1.0
+        case half = 1.5
+        case double = 2.0
+        case maximum = 3.0
+
+        var id: CGFloat { rawValue }
+
+        var label: String {
+            switch self {
+            case .minimum: String(localized: "Minimum")
+            case .standard: String(localized: "Standard")
+            case .half: String(localized: "Half")
+            case .double: String(localized: "Double")
+            case .maximum: String(localized: "Maximum")
+            }
+        }
+
+        static func nearest(to value: CGFloat, tolerance: CGFloat = 0.045) -> ZoomLvl? {
+            allCases.first { abs(value - $0.rawValue) <= tolerance }
+        }
+    }
+
+    // Or use it directly in zoomBinding to snap and trigger haptics
+    private var zoomBinding: Binding<CGFloat> {
+        Binding(
+            get: { session.textZoom },
+            set: { rawValue in
+                let matched = ZoomLvl.nearest(to: rawValue)
+                let snappedValue = matched?.rawValue ?? rawValue
+
+                guard abs(snappedValue - session.textZoom) > 0.0001 else { return }
+
+                if matched != nil {
+                    let performer = NSHapticFeedbackManager.defaultPerformer
+                    performer.perform(.generic, performanceTime: .now)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) {
+                        performer.perform(.levelChange, performanceTime: .now)
+                    }
+                }
+
+                session.setTextZoom(snappedValue)
+            }
+        )
+    }
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            Slider(
+                value: zoomBinding,
+                in: CGFloat(0.5)...CGFloat(3.0),
+                neutralValue: CGFloat(1.0),
+                label: {
+                    Text("Text Zoom")
+                },
+                ticks: {
+                    SliderTick(CGFloat(0.5))
+                    SliderTick(CGFloat(1.0))
+                    SliderTick(CGFloat(1.5))
+                    SliderTick(CGFloat(2.0))
+                    SliderTick(CGFloat(3.0))
+                }
+            )
+            .labelsHidden()
+            .frame(width: 100)
+            .accessibilityLabel("Text Zoom")
+            .accessibilityValue(
+                Text(session.textZoom, format: .percent.precision(.fractionLength(0)))
+            )
+            .help("Enlarge text for reading without changing document font sizes.")
+            .simultaneousGesture(
+                TapGesture(count: 2)
+                    .onEnded {
+                        withAnimation(.interpolatingSpring) {
+                            session.setTextZoom(1.0)
+                        }
+                    }
+            )
+        } else {
+            Slider(
+                value: zoomBinding,
+                in: 0.5...3.0,
+                step: 0.1
+            )
+            .frame(width: 100)
+            .accessibilityLabel("Text Zoom")
+            .accessibilityValue(
+                Text(session.textZoom, format: .percent.precision(.fractionLength(0)))
+            )
+            .help("Enlarge text for reading without changing document font sizes.")
+            .simultaneousGesture(
+                TapGesture(count: 2)
+                    .onEnded {
+                        withAnimation(.interpolatingSpring) {
+                            session.setTextZoom(1.0)
+                        }
+                    }
+            )
+        }
+    }
+}
+
+#if !os(macOS)
+struct TextZoomer: View {
+    let session: EditorSession
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            Slider(
+                value: Binding(get: { session.textZoom }, set: { session.setTextZoom($0) }),
+                in: CGFloat(0.5)...CGFloat(3.0),
+                step: CGFloat(0.1),
+                neutralValue: CGFloat(1.0),
+                label: {
+                    Text("Text Zoom")
+                },
+                tick: { value in
+                    if abs(value - 1.0) < 0.001 {
+                        SliderTick(value) {
+                            Text("100%")
+                        }
+                    } else {
+                        SliderTick(value)
+                    }
+                }
+            )
+            .labelsHidden()
+            .frame(width: 130)
+            .accessibilityLabel("Text Zoom")
+            .accessibilityValue(
+                Text(session.textZoom, format: .percent.precision(.fractionLength(0)))
+            )
+            .help("Enlarge text for reading without changing document font sizes.")
+            .simultaneousGesture(
+                TapGesture(count: 2)
+                    .onEnded {
+                        withAnimation(.interpolatingSpring) {
+                            session.setTextZoom(1.0)
+                        }
+                    }
+            )
+        } else {
+            Slider(value: Binding(get: { session.textZoom }, set: { session.setTextZoom($0) }), in: 0.5...3, step: 0.1)
+                .frame(width: 130)
+                .accessibilityLabel("Text Zoom")
+                .accessibilityValue(Text(session.textZoom, format: .percent.precision(.fractionLength(0))))
+                .help("Enlarge text for reading without changing document font sizes.")
+                .simultaneousGesture(
+                    TapGesture(count: 2)
+                        .onEnded {
+                            withAnimation(.interpolatingSpring) {
+                                session.setTextZoom(1.0)
+                            }
+                        }
+                )
+        }
+    }
+}
+#endif
 
 struct RTFToolbar: CustomizableToolbarContent {
     let session: EditorSession
@@ -92,7 +255,7 @@ struct RTFToolbar: CustomizableToolbarContent {
         Menu {
             ForEach(1...6, id: \.self) { level in
                 Toggle(isOn: Binding(
-                    get: { !session.isBlockQuote && session.selectedListKind == nil && session.selectedHeadingLevel == level },
+                    get: { !session.isBlockQuote && !session.isCodeBlock && session.selectedListKind == nil && session.selectedHeadingLevel == level },
                     set: { isOn in
                         session.setHeadingLevel(isOn ? level : 0)
                     }
@@ -103,13 +266,13 @@ struct RTFToolbar: CustomizableToolbarContent {
                 .disabled(!session.canSetHeadingLevel)
             }
             Toggle("Body", isOn: Binding(
-                get: { !session.isBlockQuote && !session.selectionContainsList && session.selectedHeadingLevel == 0 },
+                get: { !session.isBlockQuote && !session.isCodeBlock && !session.selectionContainsList && session.selectedHeadingLevel == 0 },
                 set: { _ in
                     session.setBodyStyle()
                 }
             ))
             .font(.system(.body))
-            .disabled(!session.canSetHeadingLevel && !(session.selectionContainsList && session.canSetListKind))
+            .disabled(!session.canSetBodyStyle)
             Divider()
             Toggle(isOn: Binding(get: { session.isBlockQuote }, set: { session.setBlockQuote($0) })) {
                 Label {
@@ -121,6 +284,13 @@ struct RTFToolbar: CustomizableToolbarContent {
                 .labelStyle(.titleAndIcon)
             }
             .disabled(!session.canSetBlockQuote)
+            Toggle(
+                isOn: Binding(get: { session.isCodeBlock }, set: { session.setCodeBlock($0) })
+            ) {
+                Text("Code Block")
+                    .monospaced()
+            }
+            .disabled(!session.canSetCodeBlock)
             Divider()
             // Unchecking the current list style turns it back into body text.
             ForEach(MarkdownListKind.allCases, id: \.self) { kind in
@@ -138,8 +308,8 @@ struct RTFToolbar: CustomizableToolbarContent {
             }
             .disabled(!session.canSetListKind)
         } label: {
-            Text(session.isBlockQuote ? "Block Quote" : session.selectedListKind?.title
-                 ?? session.selectedHeadingLevel.map { $0 == 0 ? "Body" : "Heading \($0)" } ?? "Mixed")
+            Text(session.isCodeBlock ? String(localized: "Code Block") : session.isBlockQuote ? String(localized: "Block Quote") : session.selectedListKind?.title
+                 ?? session.selectedHeadingLevel.map { $0 == 0 ? String(localized: "Body") : String(localized: "Heading \($0)") } ?? String(localized: "Mixed"))
         }
         .help("Paragraph Style")
     }
@@ -170,16 +340,15 @@ struct RTFToolbar: CustomizableToolbarContent {
     }
 
     var body: some CustomizableToolbarContent {
-        ToolbarItem(id: "fontFamily", placement: .principal) {
-            WordFontMenu(session: session)
-                .help("Font")
-        }
         if !session.selectionInTable {
             ToolbarItem(id: "paragraph-styles", placement: .principal) {
                 paraStyles
             }
         }
-        ToolbarItem(id: "inline-text-styles") {
+        ToolbarItem(id: "zoom-scale", placement: .principal) {
+            TextZoomer(session: session)
+        }
+        ToolbarItem(id: "inline-text-styles", placement: .principal) {
             ControlGroup {
                 Toggle(isOn: inlineBinding(for: .strong)) {
                     Label("Bold", systemImage: "bold")
@@ -204,46 +373,48 @@ struct RTFToolbar: CustomizableToolbarContent {
             }
             .controlGroupStyle(.navigation)
         }
+        ToolbarItem(id: "baseline-levels", placement: .principal) {
+            ControlGroup {
+                Toggle(isOn: inlineBinding(for: .subScript)) {
+                    Label("Subscript", systemImage: "textformat.subscript")
+                }
+                .help("Subscript")
+                Toggle(isOn: inlineBinding(for: .superScript)) {
+                    Label("Superscript", systemImage: "textformat.superscript")
+                }
+                .help("Superscript")
+            }
+            .controlGroupStyle(.navigation)
+        }
         if !session.selectionInTable {
-            ToolbarItem(id: "paragraph-alignment") {
-                Menu {
+            ToolbarItem(id: "paragraph-alignment", placement: .principal) {
+                    ControlGroup {
                     Toggle(isOn: alignmentBinding(for: .left)) {
                         Label("Align Left", systemImage: "text.alignleft")
                     }
-                    .labelStyle(.titleAndIcon)
                     Toggle(isOn: alignmentBinding(for: .center)) {
                         Label("Align Center", systemImage: "text.aligncenter")
                     }
-                    .labelStyle(.titleAndIcon)
                     Toggle(isOn: alignmentBinding(for: .right)) {
                         Label("Align Right", systemImage: "text.alignright")
                     }
-                    .labelStyle(.titleAndIcon)
                     Toggle(isOn: alignmentBinding(for: .justified)) {
                         Label("Justify Text", systemImage: "text.justify")
                     }
-                    .labelStyle(.titleAndIcon)
-                } label: {
-                    Label("Alignment", systemImage: alignmentImage)
                 }
-            }
-        }
-        if !session.selectionInTable {
-            ToolbarItem(id: "table") {
-                Button { session.insertTable() } label: { Label("Insert Table", image: "table.fill.plus") }
-                    .disabled(!session.canInsertTable)
-                    .help("Insert Table")
-            }
-            ToolbarItem(id: "insert-figure") {
-                Button {
-                    session.promptInsertFigure()
-                } label: {
-                    Label("Insert Figure", systemImage: "photo.badge.plus")
-                }
-                .disabled(!session.canInsertTable)
-                .help("Insert Figure")
+                    .controlGroupStyle(.navigation)
             }
         } else {
+            if session.selectedColumnAlignment != nil {
+                ToolbarItem(id: "table-align", placement: .principal) {
+                    ControlGroup {
+                        alignmentToggle(.left, title: "Align Column Left", systemImage: "text.alignleft")
+                        alignmentToggle(.center, title: "Align Column Center", systemImage: "text.aligncenter")
+                        alignmentToggle(.right, title: "Align Column Right", systemImage: "text.alignright")
+                    }
+                    .controlGroupStyle(.navigation)
+                }
+            }
             ToolbarItem(id: "table-edit-commands") {
                 Menu {
                     Section("Add and Remove Rows") {
@@ -264,16 +435,21 @@ struct RTFToolbar: CustomizableToolbarContent {
                     Label("Edit Table", systemImage: "tablecells.fill.badge.ellipsis")
                 }
             }
-            if session.selectedColumnAlignment != nil {
-                ToolbarItem(id: "table-align-left") {
-                    alignmentToggle(.left, title: "Align Column Left", systemImage: "text.alignleft")
+        }
+        if !session.selectionInTable {
+            ToolbarItem(id: "table") {
+                Button { session.insertTable() } label: { Label("Insert Table", image: "table.fill.plus") }
+                    .disabled(!session.canInsertTable)
+                    .help("Insert Table")
+            }
+            ToolbarItem(id: "insert-figure") {
+                Button {
+                    session.promptInsertFigure()
+                } label: {
+                    Label("Insert Figure", systemImage: "photo.badge.plus")
                 }
-                ToolbarItem(id: "table-align-center") {
-                    alignmentToggle(.center, title: "Align Column Center", systemImage: "text.aligncenter")
-                }
-                ToolbarItem(id: "table-align-right") {
-                    alignmentToggle(.right, title: "Align Column Right", systemImage: "text.alignright")
-                }
+                .disabled(!session.canInsertTable)
+                .help("Insert Figure")
             }
         }
     }

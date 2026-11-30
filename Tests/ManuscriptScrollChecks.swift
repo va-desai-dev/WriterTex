@@ -103,9 +103,9 @@ import SwiftUI
                 print("SCROLL \(name), \(phase): 48 reveals in \(start.duration(to: .now)); slowest=\(slowest)s")
             }
             scrollBurst("cold open")
-            window.setContentSize(NSSize(width: 600, height: 500))
+            window.setContentSize(NSSize(width: 765, height: 500))
             host.layoutSubtreeIfNeeded()
-            scrollBurst("narrow resize")
+            scrollBurst("minimum page width")
             precondition(view.textStorage!.isEqual(to: originalText) && view.selectedRange() == selection,
                          "Scrolling and resizing must preserve text attributes and selection")
             precondition(view.undoManager?.canUndo != true, "Layout must not create undo actions")

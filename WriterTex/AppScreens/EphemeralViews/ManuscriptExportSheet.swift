@@ -118,8 +118,15 @@ struct ManuscriptExportSheet: View {
                         .controlSize(.small)
                 }
                 .help("Text you set in a font while writing keeps it; the rest uses the font above.")
-                Toggle("Keep Editor Paragraph Styles", isOn: $settings.style.keepsEditorParagraphStyles)
-                    .help("Keep paragraph alignment chosen while writing. Applying a publication manual resets this override.")
+                HStack {
+                    Text("Keep Editor Paragraph Styles")
+                        .font(.system(size: 14))
+                    Toggle("Keep Editor Paragraph Styles", isOn: $settings.style.keepsEditorParagraphStyles)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .help("Keep paragraph alignment chosen while writing. Applying a publication manual resets this override.")
                 linespacingPicker
                 ForEach(0...6, id: \.self) { level in
                     LevelRow(title: level == 0 ? "P" : "H\(level)", level: binding(for: level))
@@ -214,7 +221,7 @@ struct ManuscriptExportSheet: View {
             }
             if !missing.isEmpty {
                 Section {
-                    Label("Not in the .bib: " + missing.joined(separator: ", "), systemImage: "questionmark.circle.fill")
+                    Label(String(localized: "Not in the .bib: \(missing.joined(separator: ", "))"), systemImage: "questionmark.circle.fill")
                         .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
                 }
             }
@@ -364,7 +371,9 @@ private struct LevelRow: View {
     @Binding var level: ManuscriptStyle.Level
 
     private var size: Binding<Double> {
-        Binding(get: { Double(level.size) }, set: { level.size = CGFloat($0) })
+        Binding(get: { Double(level.size) }, set: {
+            if $0.isFinite { level.size = CGFloat(min(max($0, 6), 72)) }
+        })
     }
 
     var body: some View {
@@ -434,7 +443,9 @@ private struct PointsField: View {
     @Binding var value: CGFloat
 
     private var points: Binding<Double> {
-        Binding(get: { Double(value) }, set: { value = CGFloat(max(0, $0)) })
+        Binding(get: { Double(value) }, set: {
+            if $0.isFinite { value = CGFloat(min(max(0, $0), 72)) }
+        })
     }
 
     var body: some View {

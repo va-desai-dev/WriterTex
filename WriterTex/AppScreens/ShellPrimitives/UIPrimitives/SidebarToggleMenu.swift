@@ -101,10 +101,14 @@ extension FocusedValues {
     @Entry var sidebarIsShown: Binding<Bool>?
     /// The key window's sidebar tabs, published by workspaces that have several.
     @Entry var sidebarTabs: SidebarTabsCommandContext?
+    /// The key window's inspector visibility, published by workspaces with inspector tabs.
+    @Entry var inspectorIsShown: Binding<Bool>?
+    /// The key window's inspector tabs, published by workspaces that have several.
+    @Entry var inspectorTabs: SidebarTabsCommandContext?
 }
 
 /// View ▸ one item per sidebar tab, under the system's Show/Hide Sidebar
-/// item, with ⌘1, ⌘2… like Xcode's navigators. Choosing one opens the
+/// item, with ⌃⌘1, ⌃⌘2…. Choosing one opens the
 /// sidebar on that tab.
 struct SidebarTabCommands: Commands {
     @FocusedValue(\.sidebarTabs) private var tabs
@@ -114,14 +118,49 @@ struct SidebarTabCommands: Commands {
         CommandGroup(after: .sidebar) {
             if let tabs, tabs.items.count > 1 {
                 Divider()
-                ForEach(Array(tabs.items.prefix(9).enumerated()), id: \.element.id) { index, item in
-                    Toggle(item.title, isOn: Binding {
+                ForEach(Array(tabs.items.prefix(9).enumerated()), id: \.element.id) {index, item in
+                    let isThisItemOpen = (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
+                    Toggle("\(isThisItemOpen ? "Hide" : "Show") \(item.title) Sidebar",
+                           isOn: Binding {
                         (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
-                    } set: { _ in
+                    } set: { shown in
                         tabs.select(item.id)
-                        isShown?.wrappedValue = true
+                        isShown?.wrappedValue = shown
                     })
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                    .keyboardShortcut(
+                        KeyEquivalent(Character(String(index + 1))),
+                        modifiers: [.command, .control]
+                    )
+                }
+                Divider()
+            }
+        }
+    }
+}
+
+/// View ▸ one item per inspector tab, with ⌃⌥⌘1, ⌃⌥⌘2… so the
+/// heading shortcuts remain available. Choosing one opens that inspector tab.
+struct InspectorTabCommands: Commands {
+    @FocusedValue(\.inspectorTabs) private var tabs
+    @FocusedValue(\.inspectorIsShown) private var isShown
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            if let tabs, tabs.items.count > 1 {
+                Divider()
+                ForEach(Array(tabs.items.prefix(9).enumerated()), id: \.element.id) { index, item in
+                    let isThisItemOpen = (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
+                    Toggle("\(isThisItemOpen ? "Hide" : "Show") \(item.title) Inspector",
+                           isOn: Binding {
+                        (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
+                    } set: { shown in
+                        tabs.select(item.id)
+                        isShown?.wrappedValue = shown
+                    })
+                    .keyboardShortcut(
+                        KeyEquivalent(Character(String(index + 1))),
+                        modifiers: [.command, .option, .control]
+                    )
                 }
                 Divider()
             }

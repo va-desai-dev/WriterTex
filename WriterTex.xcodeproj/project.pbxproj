@@ -8,8 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		00000000000000040000000B /* WriterTexCiteTex.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000400000001 /* WriterTexCiteTex.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7C069D4B30BD44640082E402 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 7C069D4A30BD44640082E402 /* Localizable.xcstrings */; };
 		7C2B269A30A2469400F94E7A /* .gitignore in Resources */ = {isa = PBXBuildFile; fileRef = 7C2B269930A2469400F94E7A /* .gitignore */; };
-		7C6A618B30A2BD830077595F /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 7C6A618A30A2BD830077595F /* Localizable.xcstrings */; };
 		7C8C8CC830A04D25006F0A12 /* Quartz.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8C8CC730A04D25006F0A12 /* Quartz.framework */; };
 		7C8C8CD430A04D25006F0A12 /* WriterTexPreview.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7C8C8CC530A04D25006F0A12 /* WriterTexPreview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -47,13 +47,13 @@
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* WriterTex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WriterTex.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000400000001 /* WriterTexCiteTex.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WriterTexCiteTex.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C069D4A30BD44640082E402 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		7C2B269930A2469400F94E7A /* .gitignore */ = {isa = PBXFileReference; lastKnownFileType = text; path = .gitignore; sourceTree = "<group>"; };
 		7C2B269C30A248E700F94E7A /* AGENTS.override.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = AGENTS.override.md; sourceTree = SOURCE_ROOT; };
 		7C2B269D30A248E700F94E7A /* ARCHITECTURE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ARCHITECTURE.md; sourceTree = SOURCE_ROOT; };
 		7C2B269E30A248E700F94E7A /* CSV_ANALYSIS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CSV_ANALYSIS.md; sourceTree = SOURCE_ROOT; };
 		7C2B269F30A248E700F94E7A /* DOCUMENTS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = DOCUMENTS.md; sourceTree = SOURCE_ROOT; };
 		7C2B26A030A248E700F94E7A /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = SOURCE_ROOT; };
-		7C6A618A30A2BD830077595F /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		7C8C8CC530A04D25006F0A12 /* WriterTexPreview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WriterTexPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C8C8CC730A04D25006F0A12 /* Quartz.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Quartz.framework; path = System/Library/Frameworks/Quartz.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -169,7 +169,7 @@
 		000000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
-				7C6A618A30A2BD830077595F /* Localizable.xcstrings */,
+				7C069D4A30BD44640082E402 /* Localizable.xcstrings */,
 				7C2B269930A2469400F94E7A /* .gitignore */,
 				7C2B269B30A248D900F94E7A /* DOCCS */,
 				7C9E416630993AF8008E99C2 /* AnxcillaryResources */,
@@ -322,7 +322,7 @@
 		000000000000000140000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
-				7C6A618B30A2BD830077595F /* Localizable.xcstrings in Resources */,
+				7C069D4B30BD44640082E402 /* Localizable.xcstrings in Resources */,
 				7C2B269A30A2469400F94E7A /* .gitignore in Resources */,
 			);
 		};
@@ -525,7 +525,7 @@
 				CODE_SIGN_ENTITLEMENTS = WriterTex/WriterTex.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
@@ -577,7 +577,7 @@
 				CODE_SIGN_ENTITLEMENTS = WriterTex/WriterTex.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
@@ -627,7 +627,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = WriterTexCiteTex/WriterTexCiteTex.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -664,7 +664,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = WriterTexCiteTex/WriterTexCiteTex.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -700,7 +700,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -733,7 +733,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;

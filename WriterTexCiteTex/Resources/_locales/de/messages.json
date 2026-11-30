@@ -1,0 +1,36 @@
+{
+  "extension_name": {
+    "message": "WriterTexCiteTex",
+    "description": "The display name for the extension."
+  },
+  "extension_description": {
+    "message": "Zitate von wissenschaftlichen Seiten an die aktive .bib-Datei in WriterTex senden."
+  },
+  "capture_button": {
+    "message": "Zitat an WriterTex senden"
+  },
+  "reading_page": {
+    "message": "Seite wird gelesen…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex konnte nicht auf den ausgewählten Safari-Tab zugreifen. Erlauben Sie CiteTex auf dieser Website und öffnen Sie dann das Symbolleisten-Popup erneut auf der Artikelseite."
+  },
+  "unreadable_page": {
+    "message": "CiteTex hat den Tab gefunden, konnte die Seite aber nicht lesen. Erlauben Sie CiteTex auf dieser Website, laden Sie den Artikel neu und versuchen Sie es erneut."
+  },
+  "no_metadata": {
+    "message": "Auf dieser Seite wurden keine Zitatmetadaten gefunden."
+  },
+  "fetching_csl": {
+    "message": "CSL-JSON wird abgerufen…"
+  },
+  "saving": {
+    "message": "Wird gespeichert…"
+  },
+  "saved": {
+    "message": "Gespeichert."
+  },
+  "save_failed": {
+    "message": "Speichern fehlgeschlagen."
+  }
+}

@@ -4,8 +4,17 @@ import SwiftUI
 /// How a manuscript's levels look: body text and headings 1–6. The editor shows
 /// the screen preset; export applies the author's own.
 struct ManuscriptStyle: Codable, Equatable {
-    enum Capitalization: String, Codable, CaseIterable {
+    nonisolated enum Capitalization: String, Codable, CaseIterable, Sendable {
         case asTyped, upper, lower, title
+
+        var label: String {
+            switch self {
+            case .asTyped: String(localized: "As Written")
+            case .upper: String(localized: "UPPERCASE")
+            case .lower: String(localized: "lowercase")
+            case .title: String(localized: "Title Case")
+            }
+        }
     }
 
     enum TextAlignment: String, Codable, CaseIterable {
@@ -52,9 +61,11 @@ struct ManuscriptStyle: Codable, Equatable {
         /// processor's paragraph spacing.
         var spaceBefore: CGFloat = 0
         var spaceAfter: CGFloat = 0
+        var subScript = false
+        var superScript = false
 
         init(size: CGFloat, capitalization: Capitalization = .asTyped, alignment: TextAlignment = .left, bold: Bool = false, italic: Bool = false,
-             underline: Bool = false, spaceBefore: CGFloat = 0, spaceAfter: CGFloat = 0) {
+             underline: Bool = false, spaceBefore: CGFloat = 0, spaceAfter: CGFloat = 0, subScript: Bool = false, superScript: Bool = false) {
             self.size = size
             self.capitalization = capitalization
             self.alignment = alignment
@@ -63,6 +74,8 @@ struct ManuscriptStyle: Codable, Equatable {
             self.underline = underline
             self.spaceBefore = spaceBefore
             self.spaceAfter = spaceAfter
+            self.subScript = subScript
+            self.superScript = superScript
         }
 
         init(from decoder: Decoder) throws {
@@ -75,6 +88,8 @@ struct ManuscriptStyle: Codable, Equatable {
             underline = try container.decodeIfPresent(Bool.self, forKey: .underline) ?? false
             spaceBefore = try container.decodeIfPresent(CGFloat.self, forKey: .spaceBefore) ?? 0
             spaceAfter = try container.decodeIfPresent(CGFloat.self, forKey: .spaceAfter) ?? 0
+            subScript = try container.decodeIfPresent(Bool.self, forKey: .subScript) ?? false
+            superScript = try container.decodeIfPresent(Bool.self, forKey: .superScript) ?? false
         }
     }
 
@@ -195,8 +210,25 @@ struct ManuscriptPalette: Equatable {
     var link: NSColor
     var strikethroughColor: NSColor
     var highlightColor: NSColor
-    /// The page behind the text, which the editor's scroll view fills.
+    /// The paper background painted by the editor's text view.
     var page: NSColor
+
+    struct HighlightSwatch: Identifiable, Equatable {
+        let id = UUID()
+        let name: String
+        let nsColor: NSColor
+        /// What the swatch paints behind text: translucent, so the text stays legible.
+        var fill: NSColor { nsColor.withAlphaComponent(0.32) }
+
+        static let highlightSwatches: [HighlightSwatch] = [
+            HighlightSwatch(name: "Yellow", nsColor: .systemYellow),
+            HighlightSwatch(name: "Pink", nsColor: .systemPink),
+            HighlightSwatch(name: "Purple", nsColor: .systemPurple),
+            HighlightSwatch(name: "Blue", nsColor: .systemBlue),
+            HighlightSwatch(name: "Mint", nsColor: .systemMint),
+            HighlightSwatch(name: "Orange", nsColor: .systemOrange)
+        ]
+    }
 
     /// The editor's page: WriterTex paper, or the color the author chose. Like
     /// a printed page, it ignores the app's appearance and theme. Text colors
@@ -206,10 +238,10 @@ struct ManuscriptPalette: Equatable {
         let text = NSColor.hex("#40382A")
         return ManuscriptPalette(
             bodyText: text,
-            mutedText: .hex("#6E6A60"),
+            mutedText: text.withAlphaComponent(0.68),
             link: .hex("#B8975E"),
             strikethroughColor: text,
-            highlightColor: AppTheme.highlightColor,
+            highlightColor: colors.highlight.flatMap { NSColor.sRGB(colorCode: $0) } ?? AppTheme.highlightColor,
             page: page)
     }
 
@@ -235,13 +267,29 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     static let strikethrough = MarkdownInlineStyle(rawValue: 1 << 2)
     static let highlight = MarkdownInlineStyle(rawValue: 1 << 3)
     static let code = MarkdownInlineStyle(rawValue: 1 << 4)
+    static let underline = MarkdownInlineStyle(rawValue: 1 << 5)
+    static let subScript = MarkdownInlineStyle(rawValue: 1 << 6)
+    static let superScript = MarkdownInlineStyle(rawValue: 1 << 7)
+
+
 
     /// Explicitly disabled inherited traits, persisted with the existing inline mask.
-    var suppressedTraits: Self { Self(rawValue: (rawValue >> 8) & 7) }
-    static let paragraphTraits: Self = [.strong, .emphasis, .strikethrough]
+    var suppressedTraits: Self { Self(rawValue: rawValue >> 8).intersection(.paragraphTraits) }
+    static let paragraphTraits: Self = [
+        .strong,
+        .emphasis,
+        .strikethrough,
+        .underline,
+        .subScript,
+        .superScript
+    ]
 
     func effective(inherited: Self) -> Self {
-        union(inherited).subtracting(suppressedTraits).intersection([.paragraphTraits, .highlight, .code])
+        var effective = union(inherited).subtracting(suppressedTraits).intersection([.paragraphTraits, .highlight, .code])
+        if contains(.superScript) { effective.remove(.subScript) }
+        else if contains(.subScript) { effective.remove(.superScript) }
+        else if effective.contains(.superScript) { effective.remove(.subScript) }
+        return effective
     }
 
     init(rawValue: Int) { self.rawValue = rawValue }
@@ -278,6 +326,8 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     /// The paragraph styles the manuscript redefined. Only the editor shows
     /// them; exports set the type their manual asks for.
     var styles = DocumentStyles()
+    /// Per-editor accessibility scale; never part of document styles or export.
+    var textZoom: CGFloat = 1
 
     init(theme: ManuscriptPalette, manuscript: ManuscriptStyle, medium: Medium, codeBackground: NSColor? = nil) {
         self.theme = theme
@@ -297,6 +347,7 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     static func styleKey(for attributes: [NSAttributedString.Key: Any]) -> ParagraphStyleKey {
         let blocks = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks ?? []
         if blocks.contains(where: { $0 is MarkdownQuoteBlock }) { return .quote }
+        if blocks.contains(where: { $0 is MarkdownCodeBlock }) { return .code }
         return ParagraphStyleKey(heading: attributes[.markdownHeading] as? Int ?? 0)
     }
 
@@ -314,6 +365,9 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         if own.bold ?? level.bold { traits.insert(.strong) }
         if own.italic ?? level.italic { traits.insert(.emphasis) }
         if own.strikethrough ?? false { traits.insert(.strikethrough) }
+        if own.underline ?? level.underline { traits.insert(.underline) }
+        if own.subScript ?? level.subScript { traits.insert(.subScript) }
+        if own.superScript ?? level.superScript { traits.insert(.superScript) }
         return traits
     }
 
@@ -351,12 +405,19 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
 
     static let fontSizeRange: ClosedRange<CGFloat> = 1...512
 
+    func capitalization(for attributes: [NSAttributedString.Key: Any]) -> ManuscriptStyle.Capitalization {
+        guard medium == .editor else { return manuscript.level(attributes[.markdownHeading] as? Int ?? 0).capitalization }
+        return (attributes[.manuscriptCapitalization] as? String).flatMap(ManuscriptStyle.Capitalization.init(rawValue:))
+            ?? styles[Self.styleKey(for: attributes)].capitalization ?? .asTyped
+    }
+
     func fontSize(for attributes: [NSAttributedString.Key: Any]) -> CGFloat {
         let chosen = medium == .editor || manuscript.keepsEditorFonts ? attributes[.manuscriptFontSize] as? CGFloat : nil
         if let size = chosen ?? paragraphStyle(for: attributes).fontSize,
            size.isFinite, Self.fontSizeRange.contains(size) { return size }
         let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
-        if MarkdownInlineStyle(attributes).contains(.code) || block is MarkdownCodeBlock { return codeFont.pointSize }
+        if MarkdownInlineStyle(attributes)
+            .contains(.code) || block is MarkdownCodeBlock { return codeFont.pointSize }
         return manuscript.level(attributes[.markdownHeading] as? Int ?? 0).size
     }
 
@@ -373,6 +434,7 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
 
     var bodyParagraphStyle: NSParagraphStyle { spaced(.default, heading: nil) }
 
+
     /// Paragraph metrics for `medium`. Export hands TextKit the style's multiple
     /// and lets it lay out fractionally; the editor fixes each line to a whole
     /// number of points instead, as a minimum so figures still grow their line.
@@ -388,7 +450,9 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         let lineMultiple: CGFloat, minimumHeight: CGFloat
         switch medium {
         case .editor:
-            let font: NSFont = code ? codeFont : block is MarkdownRuleBlock ? .systemFont(ofSize: 4) : baseFont(size: fontSize ?? level.size)
+                let font: NSFont = code || block is MarkdownCodeBlock ? .monospacedSystemFont(ofSize: fontSize ?? codeFont.pointSize, weight: .regular) : block is MarkdownRuleBlock ? .systemFont(ofSize: 4) : baseFont(
+                    size: fontSize ?? level.size
+                )
             lineMultiple = 0
             minimumHeight = (ceil(font.ascender - font.descender + font.leading) * multiple).rounded()
             before = before.rounded()
@@ -421,12 +485,12 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     }
 
     var bodyAttributes: [NSAttributedString.Key: Any] {
-        [
-            .font: font(for: [:]),
+        var attributes: [NSAttributedString.Key: Any] = [
             .foregroundColor: bodyColor,
-            .paragraphStyle: spaced(.default, heading: nil,
-                                    alignmentOverride: styles[.body].alignment.flatMap(NSTextAlignment.init(rawValue:)))
+            .paragraphStyle: bodyParagraphStyle
         ]
+        apply(to: &attributes)
+        return attributes
     }
 
     func font(for attributes: [NSAttributedString.Key: Any]) -> NSFont {
@@ -445,22 +509,69 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     /// Derives a run's font and decorations from its meaning.
     func apply(to attributes: inout [NSAttributedString.Key: Any]) {
         let inline = MarkdownInlineStyle(attributes)
-        attributes[.font] = font(for: attributes)
-        let strike = inline.effective(inherited: traits(of: Self.styleKey(for: attributes))).contains(.strikethrough)
+        let base = font(for: attributes)
+        attributes[.font] = base
+        attributes[.manuscriptUnscaledFont] = nil
+        attributes[.manuscriptUnscaledParagraph] = nil
+        attributes[.manuscriptUnscaledBaseline] = nil
+        let effective = inline.effective(inherited: traits(of: Self.styleKey(for: attributes)))
+        let strike = effective.contains(.strikethrough)
+        let under = effective.contains(.underline)
+        let sub = effective.contains(.subScript)
+        let sup = effective.contains(.superScript)
+        if sup || sub {
+            let small = NSFont(descriptor: base.fontDescriptor, size: base.pointSize * 0.72) ?? base
+            attributes[.font] = small
+            // Keep the smaller glyphs within the original font's vertical metrics.
+            // A fixed em shift otherwise forces TextKit to expand the whole line.
+            attributes[.baselineOffset] = sup
+                ? min(base.pointSize * 0.35, max(0, base.ascender - small.ascender))
+                : max(-base.pointSize * 0.2, min(0, base.descender - small.descender))
+        } else {
+            attributes[.baselineOffset] = nil
+        }
+        attributes[.underlineStyle] = under ? NSUnderlineStyle.single.rawValue : nil
+        attributes[.underlineColor] = under ? theme.strikethroughColor : nil
         attributes[.strikethroughStyle] = strike ? NSUnderlineStyle.single.rawValue : nil
         attributes[.strikethroughColor] = strike ? theme.strikethroughColor : nil
         // Code paints its own background, so it wins over a highlight.
         attributes[.backgroundColor] = inline.contains(.code) ? codeFill
-            : inline.contains(.highlight) ? theme.highlightColor : nil
+            : inline.contains(.highlight) ? highlightColor(for: attributes) : nil
         let heading = attributes[.markdownHeading] as? Int
-        attributes[.underlineStyle] = heading.map { manuscript.level($0).underline } == true ? NSUnderlineStyle.single.rawValue : nil
+
         if let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle {
             // The paragraph's own alignment, else its style's.
             let chosen = medium == .editor || manuscript.keepsEditorParagraphStyles ? attributes[.manuscriptAlignment] as? Int : nil
             let alignment = chosen ?? paragraphStyle(for: attributes).alignment
-            attributes[.paragraphStyle] = spaced(paragraph, heading: heading, isReference: attributes[.manuscriptReference] != nil,
+            let normal = spaced(paragraph, heading: heading, isReference: attributes[.manuscriptReference] != nil,
                 alignmentOverride: alignment.flatMap(NSTextAlignment.init(rawValue:)),
-                isFigure: attributes[.attachment] != nil, fontSize: fontSize(for: attributes))
+                isFigure: attributes[.attachment] != nil, fontSize: base.pointSize)
+            attributes[.paragraphStyle] = normal
+        }
+        applyTextZoom(to: &attributes)
+    }
+
+    /// Takes canonical attributes and adds only view-local rendering metrics.
+    func applyTextZoom(to attributes: inout [NSAttributedString.Key: Any]) {
+        let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
+        guard medium == .editor, textZoom != 1 else { return }
+        let scalesText = attributes[.attachment] == nil && !(block is MarkdownRuleBlock)
+        if scalesText, let font = attributes[.font] as? NSFont {
+            attributes[.manuscriptUnscaledFont] = font
+            attributes[.font] = NSFontManager.shared.convert(font, toSize: font.pointSize * textZoom)
+        }
+        if scalesText, let baseline = attributes[.baselineOffset] as? CGFloat {
+            attributes[.manuscriptUnscaledBaseline] = baseline
+            attributes[.baselineOffset] = baseline * textZoom
+        }
+        if let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle {
+            attributes[.manuscriptUnscaledParagraph] = paragraph
+            let display = paragraph.mutableCopy() as! NSMutableParagraphStyle
+            if scalesText {
+                display.minimumLineHeight *= textZoom
+                display.maximumLineHeight *= textZoom
+            }
+            attributes[.paragraphStyle] = display
         }
     }
 
@@ -481,16 +592,27 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     func color(of key: ParagraphStyleKey) -> NSColor {
         let own = medium == .editor ? styles[key].color : nil
         if let styled = own.flatMap({ NSColor.sRGB(colorCode: $0) }) { return styled }
-        guard key == .quote else { return bodyColor }
+        guard key == .quote else {
+            return bodyColor
+        }
         return medium == .editor && styles[.body].color != nil
             ? bodyColor.blended(withFraction: 0.35, of: theme.page) ?? bodyColor : theme.mutedText
     }
 
 
+    func highlightColor(for attributes: [NSAttributedString.Key: Any]) -> NSColor {
+        (attributes[.manuscriptHighlightColor] as? String).flatMap { NSColor.sRGB(colorCode: $0) } ?? theme.highlightColor
+    }
+
     func recolor(_ text: NSMutableAttributedString, in range: NSRange) {
         text.enumerateAttributes(in: range) { attributes, subrange, _ in
             text.addAttribute(.foregroundColor, value: color(for: attributes), range: subrange)
+            let inline = MarkdownInlineStyle(attributes)
+            if inline.contains(.highlight), !inline.contains(.code) {
+                text.addAttribute(.backgroundColor, value: highlightColor(for: attributes), range: subrange)
+            }
             if attributes[.strikethroughColor] != nil { text.addAttribute(.strikethroughColor, value: theme.strikethroughColor, range: subrange) }
+            if attributes[.underlineColor] != nil { text.addAttribute(.underlineColor, value: theme.strikethroughColor, range: subrange) }
         }
     }
 
@@ -530,7 +652,7 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         return block
     }
 
-    func codeBlock(language: String) -> MarkdownCodeBlock {
+    func codeBlock(language: String = "") -> MarkdownCodeBlock {
         let block = MarkdownCodeBlock()
         block.language = language
         block.backgroundColor = codeFill

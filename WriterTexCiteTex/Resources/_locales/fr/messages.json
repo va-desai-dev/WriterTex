@@ -1,0 +1,36 @@
+{
+  "extension_name": {
+    "message": "WriterTexCiteTex",
+    "description": "The display name for the extension."
+  },
+  "extension_description": {
+    "message": "Envoyer des citations de pages scientifiques vers le fichier .bib actif dans WriterTex."
+  },
+  "capture_button": {
+    "message": "Envoyer la citation à WriterTex"
+  },
+  "reading_page": {
+    "message": "Lecture de la page…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex n’a pas pu accéder à l’onglet Safari sélectionné. Autorisez CiteTex sur ce site, puis rouvrez sa fenêtre depuis la barre d’outils sur la page de l’article."
+  },
+  "unreadable_page": {
+    "message": "CiteTex a trouvé l’onglet mais n’a pas pu lire la page. Autorisez CiteTex sur ce site et rechargez l’article, puis réessayez."
+  },
+  "no_metadata": {
+    "message": "Aucune métadonnée bibliographique trouvée sur cette page."
+  },
+  "fetching_csl": {
+    "message": "Récupération du CSL-JSON…"
+  },
+  "saving": {
+    "message": "Enregistrement…"
+  },
+  "saved": {
+    "message": "Enregistré."
+  },
+  "save_failed": {
+    "message": "Impossible d’enregistrer."
+  }
+}

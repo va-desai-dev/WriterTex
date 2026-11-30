@@ -22,6 +22,7 @@ struct WorkspacePane: View {
                            styles: model.styles,
                            undoManager: undoManager,
                            bottomInset: bottomInset)
+            .frame(minWidth: 765)
             // SwiftUI keeps a representable inside the safe area, so the
             // NSScrollView would stop short of a bottom bar. Extending it lets
             // the text run under the bar; the measured overlap becomes the

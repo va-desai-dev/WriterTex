@@ -179,7 +179,7 @@ struct BibliographyInspector: View {
             }
             .menuStyle(.button)
             .buttonStyle(.glassTitleButton)
-            .help(library.fileURL.map(library.displayPath) ?? "Choose or create a bibliography")
+            .help(library.fileURL.map(library.displayPath) ?? String(localized: "Choose or create a bibliography"))
             Menu("Citation Actions", systemImage: "ellipsis") {
                 Toggle("Show Only Cited References", isOn: showingCited())
                 Divider()

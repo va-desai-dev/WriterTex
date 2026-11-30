@@ -25,7 +25,7 @@ nonisolated struct CSLLocale: Sendable {
 
     init(xml data: Data) throws {
         let root = try CSLNode.parse(data)
-        guard root.name == "locale" else { throw CSLError.malformed("Not a CSL locale.") }
+        guard root.name == "locale" else { throw CSLError.malformed(String(localized: "Not a CSL locale.")) }
         language = root["xml:lang"] ?? "en-US"
         merge(root)
     }

@@ -180,7 +180,7 @@ final class FileBrowserModel {
 
     /// The first nonempty line, which names an untitled manuscript's export.
     var writerTexDocTitle: String {
-        guard let text = try? manuscriptSnapshot() else { return "Untitled Document" }
-        return text.string.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "Untitled Document"
+        guard let text = try? manuscriptSnapshot() else { return String(localized: "Untitled Document") }
+        return text.string.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? String(localized: "Untitled Document")
     }
 }

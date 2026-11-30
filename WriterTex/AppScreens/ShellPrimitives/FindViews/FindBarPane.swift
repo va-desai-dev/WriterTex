@@ -36,6 +36,7 @@ struct FindField<Label: View, Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .center) {
+            if let label { label }
             FindInput(text: $text, placeholder: placeholder, focusRequest: focusRequest,
                       identifier: identifier, onSubmit: onSubmit, onDismiss: onDismiss)
             if let message {
@@ -49,6 +50,7 @@ struct FindField<Label: View, Trailing: View>: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel("Clear Text")
             }
+            trailing
         }
         .padding(.horizontal, 4)
         .frame(height: FindBarContent.rowHeight)

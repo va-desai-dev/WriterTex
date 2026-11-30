@@ -31,7 +31,8 @@ packages = derived / "SourcePackages"
 products = build / "Products/Debug"
 app_bundle = products / "WriterTex.app"
 with (app_bundle / "Contents/Info.plist").open("rb") as info:
-    deployment_target = plistlib.load(info)["LSMinimumSystemVersion"]
+    app_info = plistlib.load(info)
+    deployment_target = app_info["LSMinimumSystemVersion"]
 dylibs = app_bundle / "Contents/MacOS"
 checks = sys.argv[2:] or sorted(path.name for path in tests.glob("*Checks.swift"))
 
@@ -47,7 +48,9 @@ def compile_and_run(check: str) -> str:
     (bundle / "Contents/Resources").symlink_to(app_bundle / "Contents/Resources")
     with (bundle / "Contents/Info.plist").open("wb") as output:
         plistlib.dump({"CFBundleExecutable": name, "CFBundleIdentifier": f"test.WriterTex.{name}",
-                       "CFBundleName": name, "CFBundlePackageType": "APPL"}, output)
+                       "CFBundleName": name, "CFBundlePackageType": "APPL",
+                       "CFBundleShortVersionString": app_info["CFBundleShortVersionString"],
+                       "CFBundleVersion": app_info["CFBundleVersion"]}, output)
     command = ["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5",
                "-target", f"{platform.machine()}-apple-macos{deployment_target}",
                "-module-cache-path", str(work / "ModuleCache"), "-I", str(products),

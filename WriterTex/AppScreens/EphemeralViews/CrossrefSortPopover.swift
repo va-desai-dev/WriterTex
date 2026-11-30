@@ -10,7 +10,7 @@ struct CrossrefSortPopover: View {
                 Text("Sort By")
                     .font(.headline)
                 ForEach(CrossrefSearchModel.SortKey.allCases) { key in
-                    Toggle(key.rawValue, isOn: $model.sortKey.selects(key))
+                    Toggle(key.title, isOn: $model.sortKey.selects(key))
                 }
                 if model.sortKey != .relevance {
                     Divider()

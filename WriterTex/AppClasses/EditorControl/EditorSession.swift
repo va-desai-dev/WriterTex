@@ -16,7 +16,10 @@ import UniformTypeIdentifiers
     /// state can't be observed, so reading the native table would never re-render.
     var selectedCell = ""
     var selectedInlineStyle: MarkdownInlineStyle = []
+    var selectedHighlightColor: String?
+    var preferredHighlightColor: String?
     /// The selection's chosen font family; nil is the style's own.
+    var selectedCapitalization: ManuscriptStyle.Capitalization? = .asTyped
     var selectedFontSize: CGFloat? = 14
     var selectedFontFamily: String?
     var selectionMixesFonts = false
@@ -34,8 +37,21 @@ import UniformTypeIdentifiers
     var canSetHeadingLevel = false
     var paragraphAlignment: NSTextAlignment? = .left
 
+    // Inside EditorSession
+    var textZoom: CGFloat = 1.0
+    @ObservationIgnored private var pinchBaseZoom: CGFloat?
+    var isZooming: Bool = false
+    var zoomHasChanged: Bool = false
+    private var zoomHideTask: Task<Void, Never>?
+
+
     var isBlockQuote = false
+    var isCodeBlock = false
+
     var canSetBlockQuote = false
+    var canSetCodeBlock = false
+    var canSetBodyStyle: Bool { canSetHeadingLevel || isCodeBlock || (selectionContainsList && canSetListKind) }
+
     var selectedListKind: MarkdownListKind?
     var selectionContainsList = false
     var canSetListKind = false
@@ -80,6 +96,8 @@ import UniformTypeIdentifiers
     /// for each key resets the pointer over the text.
     func updateFormattingState(from view: MarkdownRichTextView) {
         update(\.selectedInlineStyle, view.selectedInlineStyle)
+        update(\.selectedHighlightColor, view.selectedHighlightColor)
+        update(\.selectedCapitalization, view.selectedCapitalization)
         let font = view.fontSelection
         update(\.selectedFontFamily, font.family)
         update(\.selectedFontSize, view.selectedFontSize)
@@ -98,6 +116,9 @@ import UniformTypeIdentifiers
         let quote = view.quoteSelection
         update(\.isBlockQuote, quote.isQuoted)
         update(\.canSetBlockQuote, quote.canApply)
+        let code = view.codeSelection
+        update(\.isCodeBlock, code.isCode)
+        update(\.canSetCodeBlock, code.canApply)
         let list = view.listSelection
         update(\.selectedListKind, list.kind)
         update(\.selectionContainsList, list.containsList)
@@ -106,10 +127,54 @@ import UniformTypeIdentifiers
         update(\.selectionInTable, view.selectionInTable)
         update(\.selectedColumnAlignment, view.selectedColumnAlignment)
         update(\.paragraphAlignment, view.currentParagraphAlignment)
+        update(\.textZoom, view.textZoomScale)
     }
 
-    private func update<Value: Equatable>(_ property: ReferenceWritableKeyPath<EditorSession, Value>, _ value: Value) {
+    func update<Value: Equatable>(_ property: ReferenceWritableKeyPath<EditorSession, Value>, _ value: Value) {
         if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
+
+    func setTextZoom(_ scale: CGFloat) {
+        guard scale.isFinite else { return }
+        let clamped = min(max(scale, 0.5), 3.0)
+        guard abs(clamped - textZoom) > 0.0001 else { return }
+
+        update(\.textZoom, clamped)
+        (finder?.textView as? MarkdownRichTextView)?.setTextZoom(textZoom)
+
+        isZooming = true
+        zoomHasChanged = abs(clamped - 1.0) > 0.0001
+
+        zoomHideTask?.cancel()
+        zoomHideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            self?.isZooming = false
+        }
+    }
+
+
+
+    /// Recognizer magnification is cumulative; always resolve it against the
+    /// scale at gesture start, not the last rendered or snapped value.
+    func handleTextPinch(_ state: NSGestureRecognizer.State, magnification: CGFloat) {
+        switch state {
+        case .began: pinchBaseZoom = textZoom
+        case .changed, .ended: break
+        default:
+            pinchBaseZoom = nil
+            return
+        }
+        defer { if state == .ended { pinchBaseZoom = nil } }
+        guard let base = pinchBaseZoom, magnification.isFinite else { return }
+        let target = min(max(base * (1 + magnification), 0.5), 3)
+        let milestone = [CGFloat(1), 1.5, 2, 2.5].first { abs(target - $0) <= 0.045 }
+        let snapped = milestone ?? target
+        guard snapped != textZoom else { return }
+        if milestone != nil {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
+        setTextZoom(snapped)
     }
 
     func alignColumn(_ alignment: MarkdownRichText.TableAlignment) {
@@ -121,7 +186,16 @@ import UniformTypeIdentifiers
     func alignParagraph(_ alignment: NSTextAlignment) {
         guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
         window.makeFirstResponder(view)
-        view.setParagraphAlignment(alignment)
+        if view.selectionInTable {
+            switch alignment {
+            case .left, .natural: view.alignColumn(.left)
+            case .center: view.alignColumn(.center)
+            case .right: view.alignColumn(.right)
+            default: return
+            }
+        } else {
+            view.setParagraphAlignment(alignment)
+        }
         updateFormattingState(from: view)
     }
 
@@ -159,11 +233,36 @@ import UniformTypeIdentifiers
         view.setBlockQuote(enabled)
         updateFormattingState(from: view)
     }
+    func setCodeBlock(_ enabled: Bool) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.setCodeBlock(enabled)
+        updateFormattingState(from: view)
+    }
 
     func setInlineStyle(_ inline: MarkdownInlineStyle, enabled: Bool) {
         guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
         window.makeFirstResponder(view)
-        view.setInlineStyle(inline, enabled: enabled)
+        view.setInlineStyle(inline, enabled: enabled, highlightColor: preferredHighlightColor)
+        updateFormattingState(from: view)
+    }
+
+    /// Each chip changes only selected text, or the ink used at the caret.
+    func toggleHighlight(_ swatch: ManuscriptPalette.HighlightSwatch) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window,
+              let color = swatch.fill.sRGBColorCode else { return }
+        let enabled = view.selectedHighlightColor != color
+        preferredHighlightColor = color
+        window.makeFirstResponder(view)
+        view.setInlineStyle(.highlight, enabled: enabled, highlightColor: color)
+        updateFormattingState(from: view)
+        view.undoManager?.setActionName(String(localized: "Highlight", comment: "Undo action name."))
+    }
+
+    func setCapitalization(_ rule: ManuscriptStyle.Capitalization) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.setCapitalization(rule)
         updateFormattingState(from: view)
     }
 

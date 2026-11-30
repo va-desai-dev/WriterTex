@@ -38,9 +38,9 @@ enum CrossrefTypes: String, Sendable, CaseIterable, Identifiable {
     /// Readable name for a Crossref type identifier, e.g. "book-chapter" → "Book Chapter".
     static func title(for type: String) -> String {
         switch type {
-        case "posted-content": "Preprint"
-        case "proceedings-article": "Conference Paper"
-        case "peer-review": "Peer Review Report"
+        case "posted-content": String(localized: "Preprint")
+        case "proceedings-article": String(localized: "Conference Paper")
+        case "peer-review": String(localized: "Peer Review Report")
         default: type.split(separator: "-").map(\.capitalized).joined(separator: " ")
         }
     }
@@ -195,10 +195,10 @@ enum CrossrefError: LocalizedError {
     case invalidDOI, http(Int)
     var errorDescription: String? {
         switch self {
-        case .invalidDOI: "Enter a DOI such as 10.1038/nphys1170 or a doi.org URL."
-        case .http(404): "No Crossref record was found for this DOI."
-        case .http(429): "Crossref is receiving too many requests. Please try again shortly."
-        case .http(let status): "Crossref could not complete the request (HTTP \(status)). Try again."
+        case .invalidDOI: String(localized: "Enter a DOI such as 10.1038/nphys1170 or a doi.org URL.")
+        case .http(404): String(localized: "No Crossref record was found for this DOI.")
+        case .http(429): String(localized: "Crossref is receiving too many requests. Please try again shortly.")
+        case .http(let status): String(localized: "Crossref could not complete the request (HTTP \(status)). Try again.")
         }
     }
 }

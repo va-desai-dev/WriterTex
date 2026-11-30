@@ -106,27 +106,21 @@ final class AppTheme {
         if displayMode != mode { displayMode = mode }
     }
 
-    var gradientCard: LinearGradient {
-        .init(colors: [card, card.mix(with: foreground, by: 0.134)],
-              startPoint: .bottomLeading,
-              endPoint: .topTrailing)
-    }
-
     /// The window's backdrop: one gradient spanning every column, or the flat card.
     var windowBackground: AnyShapeStyle {
-        gradientBackground ? AnyShapeStyle(gradientCard) : AnyShapeStyle(card)
+        gradientBackground ? AnyShapeStyle(card) : AnyShapeStyle(card)
     }
 
     /// Fill for the panes and toolbar. Clear while the gradient is on, so the
     /// single window-wide gradient shows through instead of one per pane.
     var paneBackground: Color {
-        gradientBackground ? .clear : .card
+        .card
     }
 
     /// Fill for the sidebar and inspector: the card nudged toward the
     /// foreground, so the side columns read apart from the editor's page.
     var sidePaneBackground: Color {
-        gradientBackground ? .clear : card.mix(with: foreground, by: 0.04)
+        card.mix(with: foreground, by: 0.04)
     }
 
     private static func color(_ code: String?) -> Color? {

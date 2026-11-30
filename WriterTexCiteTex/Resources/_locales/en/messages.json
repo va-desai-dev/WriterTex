@@ -1,10 +1,37 @@
 {
-    "extension_name": {
-        "message": "WriterTexCiteTex",
-        "description": "The display name for the extension."
-    },
-    "extension_description": {
-        "message": "Send citations from scholarly pages to the active .bib in WriterTex.",
-        "description": "Description of what the extension does."
-    }
+  "extension_name": {
+    "message": "WriterTexCiteTex",
+    "description": "The display name for the extension."
+  },
+  "extension_description": {
+    "message": "Send citations from scholarly pages to the active .bib in WriterTex.",
+    "description": "Description of what the extension does."
+  },
+  "capture_button": {
+    "message": "Send citation to WriterTex"
+  },
+  "reading_page": {
+    "message": "Reading page…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex couldn’t access the selected Safari tab. Allow CiteTex on this website, then reopen its toolbar popup from the article page."
+  },
+  "unreadable_page": {
+    "message": "CiteTex found the tab but couldn’t read the page. Allow CiteTex on this website and reload the article, then try again."
+  },
+  "no_metadata": {
+    "message": "No citation metadata found on this page."
+  },
+  "fetching_csl": {
+    "message": "Fetching CSL-JSON…"
+  },
+  "saving": {
+    "message": "Saving…"
+  },
+  "saved": {
+    "message": "Saved."
+  },
+  "save_failed": {
+    "message": "Could not save."
+  }
 }

@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 import Cocoa
 import Quartz
 import AppKit
+import SwiftUI
 
 /// A text block that isn't a table cell otherwise shrinks to its narrowest
 /// content, one character per line; these fill the width they sit in.

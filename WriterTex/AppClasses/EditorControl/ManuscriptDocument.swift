@@ -20,11 +20,13 @@ nonisolated struct ManuscriptDocument: Codable {
         /// Kept here rather than in the RTFD; see `encode`. Absent in older files.
         var link: String? = nil
         /// The family the author chose, by name. Absent for the style's own and in older files.
+        var capitalization: ManuscriptStyle.Capitalization? = nil
         var font: String? = nil
         var fontSize: CGFloat? = nil
         var alignment: Int? = nil
         /// The color the author chose, as a `#RRGGBBAA` code. Absent for the role's own and in older files.
         var color: String? = nil
+        var highlightColor: String? = nil
     }
 
     struct Block: Codable {
@@ -90,7 +92,23 @@ nonisolated struct ManuscriptDocument: Codable {
     /// Puts `text` on `pasteboard` for any app: WriterTex rich text, RTF in the
     /// receiving document's own text color except where the author chose one,
     /// and `plain`.
-    @MainActor static func write(_ text: NSAttributedString, plain: String, to pasteboard: NSPasteboard) throws {
+    /// The text as authored, excluding accessibility-only rendering metrics.
+    @MainActor static func unscaled(_ source: NSAttributedString) -> NSAttributedString {
+        let text = NSMutableAttributedString(attributedString: source)
+        source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attributes, range, _ in
+            if let font = attributes[.manuscriptUnscaledFont] { text.addAttribute(.font, value: font, range: range) }
+            if let paragraph = attributes[.manuscriptUnscaledParagraph] { text.addAttribute(.paragraphStyle, value: paragraph, range: range) }
+            if let baseline = attributes[.manuscriptUnscaledBaseline] { text.addAttribute(.baselineOffset, value: baseline, range: range) }
+        }
+        let range = NSRange(location: 0, length: text.length)
+        text.removeAttribute(.manuscriptUnscaledFont, range: range)
+        text.removeAttribute(.manuscriptUnscaledParagraph, range: range)
+        text.removeAttribute(.manuscriptUnscaledBaseline, range: range)
+        return text
+    }
+
+    @MainActor static func write(_ source: NSAttributedString, plain: String, to pasteboard: NSPasteboard) throws {
+        let text = unscaled(source)
         let data = try encode(text)
         let foreign = NSMutableAttributedString(attributedString: text)
         foreign.removeAttribute(.foregroundColor, range: NSRange(location: 0, length: foreign.length))
@@ -108,7 +126,8 @@ nonisolated struct ManuscriptDocument: Codable {
         pasteboard.setString(plain, forType: .string)
     }
 
-    @MainActor static func encode(_ text: NSAttributedString) throws -> Data {
+    @MainActor static func encode(_ source: NSAttributedString) throws -> Data {
+        let text = unscaled(source)
         var blocks: [Block] = [], identities: [ObjectIdentifier: Int] = [:], runs: [Run] = []
         var lists: [List] = [], listIdentities: [ObjectIdentifier: Int] = [:]
         let native = NSMutableAttributedString(attributedString: text)
@@ -158,10 +177,12 @@ nonisolated struct ManuscriptDocument: Codable {
                             inline: attributes[.markdownInline] as? Int,
                             span: attributes[.markdownSpan] as? String, blocks: ids, lists: listIDs,
                             attachmentBounds: attachment?.bounds, link: Self.storedLink(attributes[.link]),
+                            capitalization: (attributes[.manuscriptCapitalization] as? String).flatMap(ManuscriptStyle.Capitalization.init(rawValue:)),
                             font: attributes[.manuscriptFont] as? String,
                             fontSize: attributes[.manuscriptFontSize] as? CGFloat,
                             alignment: attributes[.manuscriptAlignment] as? Int,
-                            color: attributes[.manuscriptColor] as? String))
+                            color: attributes[.manuscriptColor] as? String,
+                            highlightColor: attributes[.manuscriptHighlightColor] as? String))
         }
         let data = try native.data(from: NSRange(location: 0, length: native.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
         let encoder = PropertyListEncoder()
@@ -208,9 +229,11 @@ nonisolated struct ManuscriptDocument: Codable {
             if let span = run.span, !span.hasPrefix("source:") { text.addAttribute(.markdownSpan, value: span, range: range) }
             if let link = run.link { text.addAttribute(.link, value: (URL(string: link) as Any?) ?? link, range: range) }
             if let alignment = run.alignment { text.addAttribute(.manuscriptAlignment, value: alignment, range: range) }
+            if let rule = run.capitalization { text.addAttribute(.manuscriptCapitalization, value: rule.rawValue, range: range) }
             if let size = run.fontSize { text.addAttribute(.manuscriptFontSize, value: size, range: range) }
             if let font = run.font { text.addAttribute(.manuscriptFont, value: font, range: range) }
             if let color = run.color { text.addAttribute(.manuscriptColor, value: color, range: range) }
+            if let color = run.highlightColor { text.addAttribute(.manuscriptHighlightColor, value: color, range: range) }
             text.enumerateAttribute(.attachment, in: range) { value, subrange, _ in
                 guard let attachment = value as? NSTextAttachment else { return }
                 if attachment.image == nil {

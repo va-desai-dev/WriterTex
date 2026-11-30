@@ -61,9 +61,9 @@ nonisolated enum CSLError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .malformed(let reason): "The style couldn't be read: \(reason)"
-        case .notAStyle: "This file isn't a CSL style."
-        case .dependent(let parent): "This style borrows its rules from “\(parent)”, which isn't installed."
+        case .malformed(let reason): String(localized: "The style couldn't be read: \(reason)")
+        case .notAStyle: String(localized: "This file isn't a CSL style.")
+        case .dependent(let parent): String(localized: "This style borrows its rules from “\(parent)”, which isn't installed.")
         }
     }
 }

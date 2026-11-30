@@ -13,6 +13,8 @@ const APP_ID = "VD.WriterTex.CiteTex";
 
 const saveButton = document.getElementById("save");
 const statusEl = document.getElementById("status");
+saveButton.textContent = browser.i18n.getMessage("capture_button");
+document.documentElement.lang = browser.i18n.getUILanguage();
 
 function setStatus(text, kind) {
     statusEl.textContent = text;
@@ -21,7 +23,7 @@ function setStatus(text, kind) {
 
 saveButton.addEventListener("click", async () => {
     saveButton.disabled = true;
-    setStatus("Reading page…");
+    setStatus(browser.i18n.getMessage("reading_page"));
     try {
         // The popup's current-window context may not resolve to the page's
         // browser window. Fall back to Safari's last focused window only;
@@ -31,31 +33,31 @@ saveButton.addEventListener("click", async () => {
             [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
         }
         if (tab?.id == null) {
-            throw new Error("CiteTex couldn’t access the selected Safari tab. Allow CiteTex on this website, then reopen its toolbar popup from the article page.");
+            throw new Error(browser.i18n.getMessage("inaccessible_tab"));
         }
 
         let scraped;
         try {
             scraped = await browser.tabs.sendMessage(tab.id, { action: "scrape" });
         } catch {
-            throw new Error("CiteTex found the tab but couldn’t read the page. Allow CiteTex on this website and reload the article, then try again.");
+            throw new Error(browser.i18n.getMessage("unreadable_page"));
         }
         if (!scraped || (!scraped.title && !scraped.doi)) {
-            throw new Error("No citation metadata found on this page.");
+            throw new Error(browser.i18n.getMessage("no_metadata"));
         }
 
         let csl = null;
         if (scraped.doi) {
-            setStatus("Fetching CSL-JSON…");
+            setStatus(browser.i18n.getMessage("fetching_csl"));
             csl = await fetchCSLByDOI(scraped.doi);
         }
         if (!csl) csl = buildCSL(scraped);
 
-        setStatus("Saving…");
+        setStatus(browser.i18n.getMessage("saving"));
         const reply = await browser.runtime.sendNativeMessage(APP_ID, { citations: [csl] });
 
-        if (reply && reply.ok) setStatus(reply.summary || "Saved.", "ok");
-        else setStatus((reply && reply.error) || "Could not save.", "error");
+        if (reply && reply.ok) setStatus(reply.summary || browser.i18n.getMessage("saved"), "ok");
+        else setStatus((reply && reply.error) || browser.i18n.getMessage("save_failed"), "error");
     } catch (e) {
         setStatus(e && e.message ? e.message : String(e), "error");
     } finally {

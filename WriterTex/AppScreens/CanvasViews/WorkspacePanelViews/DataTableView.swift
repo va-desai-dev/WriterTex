@@ -15,8 +15,9 @@ struct CSVPreviewView: View {
         NativeCSVTable(dataset: dataset, session: session, revision: dataset.revision,
                        variableFilter: variableFilter.trimmingCharacters(in: .whitespaces),
                        onTypeChange: onTypeChange, onRulesChange: onRulesChange, onRename: onRename)
+        .ignoresSafeArea(.container, edges: .top)
         .safeAreaBarOrInset(edge: .top) {
-            PaneBar {
+            PaneBar(showsDivider: false) {
                 TextField("Filter \(dataset.columns.count) variables…", text: $variableFilter)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
@@ -35,7 +36,7 @@ struct CSVPreviewView: View {
 
 final class CustomRowTableView: NSTableView {
     var evenRowColor: NSColor = NSColor(AppTheme.shared.sidePaneBackground)
-    var oddRowColor: NSColor = NSColor(AppTheme.shared.paneBackground)
+    var oddRowColor: NSColor = .clear
 
     override func drawRow(_ row: Int, clipRect: NSRect) {
         // Draw custom background only if the row is not selected
@@ -66,18 +67,15 @@ struct NativeCSVTable: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = CSVTableScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
+
         let table = CustomRowTableView()
         table.style = .plain
         table.usesAlternatingRowBackgroundColors = false
-        table.tile()
-        table.backgroundColor = NSColor(AppTheme.shared.paneBackground)
-        scroll.drawsBackground = false
+        table.backgroundColor = .clear
+
         table.allowsColumnResizing = true
         table.allowsColumnReordering = true
+
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.rowHeight = 22
         table.focusRingType = .none
@@ -90,10 +88,24 @@ struct NativeCSVTable: NSViewRepresentable {
         table.target = context.coordinator
         table.action = #selector(Coordinator.selectCell(_:))
         table.doubleAction = #selector(Coordinator.editCell(_:))
-        table.pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryClick)
+        table.pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryDefault)
+
+
+        let scroll = CSVTableScrollView()
+        scroll.additionalSafeAreaInsets.top = 40
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = true
+        scroll.scrollerInsets = NSEdgeInsetsZero
+        scroll.drawsBackground = false
+        scroll.backgroundColor = .clear
+
         context.coordinator.table = table
         scroll.documentView = table
+
         let index = CSVCaseIndexRuler(scrollView: scroll, orientation: .verticalRuler)
+        index.ruleThickness = max(44, CGFloat(String(max(1, dataset.rows.count)).count) * 8 + 16)
         index.clipsToBounds = true
         index.clientView = table
         index.reservedThicknessForMarkers = 0
@@ -103,7 +115,7 @@ struct NativeCSVTable: NSViewRepresentable {
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
         scroll.addSubview(scroll.indexCorner)
-        context.coordinator.update(self)
+        scroll.tile()
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.editBegan(_:)),
                                                name: NSControl.textDidBeginEditingNotification, object: table)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.editChanged(_:)),
@@ -113,7 +125,9 @@ struct NativeCSVTable: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(self) }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(self)
+    }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         coordinator.commitEditing()
@@ -141,15 +155,36 @@ struct NativeCSVTable: NSViewRepresentable {
         init(_ owner: NativeCSVTable) { self.owner = owner }
         deinit { NotificationCenter.default.removeObserver(self) }
 
+        private var lastVariableFilter: String? = nil
+        private var lastRuleThickness: CGFloat = 0
+
         func update(_ owner: NativeCSVTable) {
             if self.owner.dataset !== owner.dataset {
                 commitEditing()
                 displayedRevision = -1
+                displayedColumns = []
+                lastVariableFilter = nil
             }
             self.owner = owner
             owner.session.csvDataset = owner.dataset
             owner.session.commitCSVEdit = { [weak self] in self?.commitEditing() }
             guard let table else { return }
+
+            // 1. Update ruler thickness BEFORE touching columns or reloading data,
+            //    and ONLY when it actually changes.
+            if let index = table.enclosingScrollView?.verticalRulerView as? CSVCaseIndexRuler {
+                index.dataset = owner.dataset
+                let newThickness = max(44, CGFloat(String(max(1, owner.dataset.rows.count)).count) * 8 + 16)
+                if abs(newThickness - lastRuleThickness) > 0.5 {
+                    lastRuleThickness = newThickness
+                    index.ruleThickness = newThickness
+                    index.invalidateHashMarks()
+                    table.enclosingScrollView?.tile()
+                }
+                index.needsDisplay = true
+            }
+
+            // 2. Rebuild columns ONLY when column names change
             if displayedColumns != owner.dataset.columns {
                 commitEditing()
                 popover?.close()
@@ -176,30 +211,49 @@ struct NativeCSVTable: NSViewRepresentable {
                     cell.isEditable = true
                     cell.isScrollable = true
                     cell.lineBreakMode = .byTruncatingTail
-                    cell.alignment = .natural
+                    cell.alignment = .right
                     column.dataCell = cell
                     table.addTableColumn(column)
                 }
                 displayedColumns = owner.dataset.columns
+                lastVariableFilter = nil // Re-apply filter to new columns
             }
-            for column in table.tableColumns {
-                guard let index = Int(column.identifier.rawValue), index >= 0 else { continue }
-                column.isHidden = !owner.variableFilter.isEmpty &&
-                    !owner.dataset.columns[index].localizedCaseInsensitiveContains(owner.variableFilter)
+
+            // 3. Toggle column.isHidden ONLY when the filter text actually changed
+            if lastVariableFilter != owner.variableFilter {
+                lastVariableFilter = owner.variableFilter
+                for column in table.tableColumns {
+                    guard let index = Int(column.identifier.rawValue), index >= 0 else { continue }
+                    let shouldHide = !owner.variableFilter.isEmpty &&
+                        !owner.dataset.columns[index].localizedCaseInsensitiveContains(owner.variableFilter)
+                    if column.isHidden != shouldHide {
+                        column.isHidden = shouldHide
+                    }
+                }
+                // Return to the leading edge. With automatic insets the clip view runs under
+                // the index ruler, so the resting origin is -inset, not 0; let the clip view
+                // clamp to it rather than sliding the first column under the ruler.
+                if let scroll = table.enclosingScrollView {
+                    let clip = scroll.contentView
+                    var leading = clip.bounds
+                    leading.origin.x = -.greatestFiniteMagnitude
+                    let origin = NSPoint(x: clip.constrainBoundsRect(leading).origin.x, y: clip.bounds.origin.y)
+                    if origin.x != clip.bounds.origin.x {
+                        clip.scroll(to: origin)
+                        scroll.reflectScrolledClipView(clip)
+                    }
+                }
             }
+
+            // 4. Reload rows ONLY when dataset revision changes
             if displayedRevision != owner.dataset.revision {
-                // Never replace a native field editor's value during an unrelated SwiftUI update.
                 displayedRevision = owner.dataset.revision
                 table.reloadData()
                 if table.selectedRow < 0 && table.numberOfRows > 0 {
                     table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
                 }
             }
-            if let index = table.enclosingScrollView?.verticalRulerView as? CSVCaseIndexRuler {
-                index.dataset = owner.dataset
-                index.ruleThickness = max(44, CGFloat(String(max(1, owner.dataset.rows.count)).count) * 8 + 16)
-                index.needsDisplay = true
-            }
+
             publishSelection()
         }
 
@@ -314,11 +368,11 @@ struct NativeCSVTable: NSViewRepresentable {
 final class TintedMaterialView: NSVisualEffectView {
     private let tintOverlay = NSView()
 
-    init(tintColor: NSColor, alpha: CGFloat = 0.8) {
+    init(tintColor: NSColor, alpha: CGFloat = 0.6) {
         super.init(frame: .zero)
         material = .hudWindow // Closest AppKit equivalent to SwiftUI .ultraThinMaterial
         blendingMode = .withinWindow
-        state = .followsWindowActiveState
+        state = .active
 
         tintOverlay.wantsLayer = true
         tintOverlay.layer?.backgroundColor = tintColor.withAlphaComponent(alpha).cgColor
@@ -330,35 +384,8 @@ final class TintedMaterialView: NSVisualEffectView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func updateTint(_ color: NSColor, alpha: CGFloat = 0.85) {
+    func updateTint(_ color: NSColor, alpha: CGFloat = 0.6) {
         tintOverlay.layer?.backgroundColor = color.withAlphaComponent(alpha).cgColor
-    }
-}
-
-
-/// Keep scrolled variable headers out of the blank ruler corner.
-final class CSVTableScrollView: NSScrollView {
-    let indexCorner: TintedMaterialView = {
-        let corner = TintedMaterialView(tintColor: NSColor(AppTheme.shared.paneBackground))
-        return corner
-    }()
-
-    override func reflectScrolledClipView(_ clipView: NSClipView) {
-        super.reflectScrolledClipView(clipView)
-        guard clipView === contentView, let ruler = verticalRulerView else { return }
-        
-        // Ruler tick caching cannot reuse pixels for case labels. Repaint the
-        // whole viewport at the table's current offset, including live scroll.
-        ruler.needsDisplay = true
-        ruler.displayIfNeeded()
-    }
-
-    override func layout() {
-        super.layout()
-        guard let ruler = verticalRulerView, let header = (documentView as? NSTableView)?.headerView else { return }
-        let band = convert(header.bounds, from: header)
-        indexCorner.frame = NSRect(x: ruler.frame.minX, y: band.minY,
-                                  width: ruler.frame.width, height: band.height)
     }
 }
 
@@ -374,6 +401,10 @@ final class CSVCaseIndexRuler: NSRulerView {
         return cell
     }()
 
+    override var requiredThickness: CGFloat {
+        return ruleThickness
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let table = clientView as? NSTableView, let dataset else { return }
         NSColor(AppTheme.shared.sidePaneBackground).setFill()
@@ -385,7 +416,7 @@ final class CSVCaseIndexRuler: NSRulerView {
                 let frame = convert(table.rect(ofRow: row), from: table)
                 if row % 2 == 1 {
                     NSColor(AppTheme.shared.paneBackground).setFill()
-                    NSRect(x: 0, y: frame.minY, width: bounds.width, height: frame.height).fill()
+                    NSRect(x: 0, y: frame.minY, width: frame.width, height: frame.height).fill()
                 }
                 let cellFrame = frame.insetBy(dx: 0, dy: table.intercellSpacing.height / 2)
                 numberCell.stringValue = String(source + 1)
@@ -398,6 +429,57 @@ final class CSVCaseIndexRuler: NSRulerView {
 }
 
 
+
+
+/// Keep scrolled variable headers out of the blank ruler corner.
+final class CSVTableScrollView: NSScrollView {
+    let indexCorner: TintedMaterialView = {
+        let corner = TintedMaterialView(tintColor: NSColor(AppTheme.shared.paneBackground))
+        return corner
+    }()
+
+    private var lastLeadingInset: CGFloat = 0
+
+    /// The clip view runs under the index ruler, which arrives as a leading content
+    /// inset during tiling. AppKit shifts the origin for the top (header) inset but not
+    /// this one, leaving the first column under the ruler; carry the delta ourselves.
+    override func tile() {
+        super.tile()
+        let inset = contentView.contentInsets.left
+        guard inset != lastLeadingInset else { return }
+        let delta = inset - lastLeadingInset
+        lastLeadingInset = inset
+        var origin = contentView.bounds.origin
+        origin.x -= delta
+        contentView.scroll(to: origin)
+        reflectScrolledClipView(contentView)
+    }
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        guard clipView === contentView, let ruler = verticalRulerView else { return }
+
+        // The header's clip view carries the same leading inset but isn't moved
+        // with the body when that inset changes; keep the variable names aligned.
+        if let headerClip = (documentView as? NSTableView)?.headerView?.superview as? NSClipView,
+           headerClip.bounds.origin.x != contentView.bounds.origin.x {
+            headerClip.scroll(to: NSPoint(x: contentView.bounds.origin.x, y: headerClip.bounds.origin.y))
+        }
+        
+        // Ruler tick caching cannot reuse pixels for case labels. Repaint the
+        // whole viewport at the table's current offset, including live scroll.
+        ruler.needsDisplay = false
+        ruler.displayIfNeeded()
+    }
+
+    override func layout() {
+        super.layout()
+        guard let ruler = verticalRulerView, let header = (documentView as? NSTableView)?.headerView else { return }
+        let band = convert(header.bounds, from: header)
+        indexCorner.frame = NSRect(x: ruler.frame.minX, y: band.minY,
+                                  width: ruler.frame.width, height: band.height)
+    }
+}
 
 struct CSVColumnArrangementMenu: View {
     private let onChange: (CSVArrangement.Direction?, CSVArrangement.Filter) -> Void

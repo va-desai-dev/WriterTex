@@ -22,7 +22,15 @@ struct StylingInspector: View {
                     InlineStylePicker(session: editor)
                     FontSizeField(session: editor)
                 }
-                AlignmentPicker(session: editor)
+                HStack {
+                    textCaseMenu
+                    HighlightToggle(session: editor)
+                }
+                .frame(maxWidth: .infinity)
+                HStack {
+                    AlignmentPicker(session: editor)
+                    InlineStylePicker(session: editor).baselineToggle
+                }
             }
             VStack(spacing: 12) {
                 Divider()
@@ -39,9 +47,11 @@ struct StylingInspector: View {
             .frame(alignment: .center)
             .contextMenu {
                 Button("Use Default Page Color") {
-                    session.editor.setPageColors(PageColors(), undoManager: undoManager)
+                    var colors = session.editor.pageColors
+                    colors.page = nil
+                    session.editor.setPageColors(colors, undoManager: undoManager)
                 }
-                .disabled(session.editor.pageColors.isEmpty)
+                .disabled(session.editor.pageColors.page == nil)
             }
         }
         .listStyle(.sidebar)
@@ -68,6 +78,48 @@ struct StylingInspector: View {
                 .labelsHidden()
         }
     }
+
+    @ViewBuilder
+    private var textCaseMenu: some View {
+        let textCases = ManuscriptStyle.Capitalization.allCases
+        Menu {
+            ForEach(textCases.lazy, id: \.rawValue) { c in
+                Toggle(c.label, isOn: caseBinding(for: c))
+            }
+        } label: {
+            HStack {
+                if let cap = editor.selectedCapitalization {
+                    Text(cap.label)
+                        .lineLimit(1)
+                } else {
+                    Text("Multiple")
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.regularMaterial)
+            .clipShape(.rect(cornerRadius: 6, style: .continuous))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+    }
+
+    private func caseBinding(for textCase: ManuscriptStyle.Capitalization) -> Binding<Bool> {
+        Binding(
+            get: {
+                editor.selectedCapitalization == textCase
+            },
+            set: { isOn in
+                editor.setCapitalization(isOn ? textCase : .asTyped)
+            }
+        )
+    }
+
 
     /// The document's sheet, for the colors its styles draw in.
     private var styleSheet: MarkdownStyleSheet {
@@ -135,8 +187,8 @@ struct InlineStylePicker: View {
     private static let named: [(style: MarkdownInlineStyle, name: String, icon: String)] = [
         (.strong, String(localized: "Bold", comment: "Inline style."), "bold"),
         (.emphasis, String(localized: "Italic", comment: "Inline style."), "italic"),
+        (.underline, String(localized: "Underline", comment: "Inline style."), "underline"),
         (.strikethrough, String(localized: "Strikethrough", comment: "Inline style."), "strikethrough"),
-        (.highlight, String(localized: "Highlight", comment: "Inline style."), "highlighter"),
         (.code, String(localized: "Inline Code", comment: "Inline style."), "chevron.left.forwardslash.chevron.right"),
     ]
 
@@ -149,17 +201,60 @@ struct InlineStylePicker: View {
 
     private var inlineIcon: String {
         switch shown.count {
-        case 0: "character"
-        case 1: shown[0].icon
-        default: "textformat"
+            case 0: "character"
+            case 1: shown[0].icon
+            default: "textformat"
         }
     }
 
     private var inlineName: String {
         shown.isEmpty ? String(localized: "Regular", comment: "No inline style.")
-            : shown.map(\.name).joined(separator: ", ")
+        : shown.map(\.name).joined(separator: ", ")
     }
 
+
+    @ViewBuilder
+    var baselineToggle: some View {
+        HStack(alignment: .center, spacing: 0) {
+            Toggle(isOn: inlineBinding(for: .subScript)) {
+                Label("Subscript", systemImage: "textformat.subscript")
+                    .fontWeight(
+                        session.selectedInlineStyle.contains(.subScript) ? .bold
+                        : .regular)
+                    .foregroundStyle(
+                        session.selectedInlineStyle.contains(.subScript) ? Color.accentColor
+                        : Color.foreground)
+                    .labelStyle(.iconOnly)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 10)
+                    .frame(width: 32)
+                    .contentShape(.rect)
+            }
+            .toggleStyle(.button)
+            .help("Subscript")
+            .buttonStyle(.plain)
+            Divider()
+            Toggle(isOn: inlineBinding(for: .superScript)) {
+                Label("Superscript", systemImage: "textformat.superscript")
+                    .fontWeight(
+                        session.selectedInlineStyle.contains(.superScript) ? .bold
+                        : .regular)
+                    .foregroundStyle(
+                        session.selectedInlineStyle.contains(.superScript) ? Color.accentColor
+                        : Color.foreground)
+                    .labelStyle(.iconOnly)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 10)
+                    .frame(width: 32)
+                    .contentShape(.rect)
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.plain)
+            .help("Superscript")
+        }
+        .background(.regularMaterial)
+        .clipShape(.rect(cornerRadius: 6, style: .continuous))
+    }
 
     var body: some View {
         Menu {
@@ -172,6 +267,7 @@ struct InlineStylePicker: View {
                         session.selectedInlineStyle.contains(.strong) ? Color.accentColor
                         : Color.foreground)
             }
+            .labelStyle(.titleAndIcon)
             .toggleStyle(.button)
             .help("Bold (⌘B)")
 
@@ -184,8 +280,21 @@ struct InlineStylePicker: View {
                         session.selectedInlineStyle.contains(.emphasis) ? Color.accentColor
                         : Color.foreground)
             }
+            .labelStyle(.titleAndIcon)
             .toggleStyle(.button)
             .help("Italic (⌘I)")
+            Toggle(isOn: inlineBinding(for: .underline)) {
+                Label("Underline", systemImage: "underline")
+                    .fontWeight(
+                        session.selectedInlineStyle.contains(.underline) ? .bold
+                        : .regular)
+                    .foregroundStyle(
+                        session.selectedInlineStyle.contains(.underline) ? Color.accentColor
+                        : Color.foreground)
+            }
+            .labelStyle(.titleAndIcon)
+            .toggleStyle(.button)
+            .help("Underline")
 
             Toggle(isOn: inlineBinding(for: .strikethrough)) {
                 Label("Strikethrough", systemImage: "strikethrough")
@@ -196,19 +305,9 @@ struct InlineStylePicker: View {
                         session.selectedInlineStyle.contains(.strikethrough) ? Color.accentColor
                         : Color.foreground)
             }
+            .labelStyle(.titleAndIcon)
             .toggleStyle(.button)
             .help("Strikethrough")
-            Toggle(isOn: inlineBinding(for: .highlight)) {
-                Label("Highlight", systemImage: "highlighter")
-                    .fontWeight(
-                        session.selectedInlineStyle.contains(.highlight) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedInlineStyle.contains(.highlight) ? Color.accentColor
-                        : Color.foreground)
-            }
-            .toggleStyle(.button)
-            .help("Highlight")
 
             Toggle(isOn: inlineBinding(for: .code)) {
                 Label("Inline Code", systemImage: "chevron.left.forwardslash.chevron.right")
@@ -219,6 +318,7 @@ struct InlineStylePicker: View {
                         session.selectedInlineStyle.contains(.code) ? Color.accentColor
                         : Color.foreground)
             }
+            .labelStyle(.titleAndIcon)
             .toggleStyle(.button)
             .help("Inline Code")
         } label: {
@@ -237,6 +337,115 @@ struct InlineStylePicker: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
+    }
+}
+
+
+/// Highlight on or off, with swatches for the selected text's highlight color.
+struct HighlightToggle: View {
+    let session: EditorSession
+    @State private var showingHighlightPopover = false
+
+    private func inlineBinding(for inline: MarkdownInlineStyle) -> Binding<Bool> {
+        Binding(
+            get: { session.selectedInlineStyle.contains(inline) },
+            set: { session.setInlineStyle(inline, enabled: $0) }
+        )
+    }
+
+    /// The selection's ink, or the last chosen ink when highlighting is off.
+    private var activeHighlightColor: Color {
+        let fill = (session.selectedHighlightColor ?? session.preferredHighlightColor)
+            .flatMap { NSColor.sRGB(colorCode: $0) } ?? AppTheme.highlightColor
+        return Color(nsColor: fill.withAlphaComponent(1))
+    }
+
+    var body: some View {
+        let isHighlighted = session.selectedInlineStyle.contains(.highlight)
+
+        HStack(spacing: 0) {
+            // 1. Primary action: toggles highlight on/off using the active swatch color
+            Toggle(isOn: inlineBinding(for: .highlight)) {
+                Label("Highlight", systemImage: "highlighter")
+                    .foregroundStyle(isHighlighted ? activeHighlightColor : Color.primary)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 8)
+            }
+            .labelStyle(.iconOnly)
+            .toggleStyle(.button)
+            .buttonStyle(.plain)
+
+            Divider()
+                .frame(height: 14)
+
+            // 2. Chevron trigger: opens the Apple Notes-style color swatch popover
+            Button {
+                showingHighlightPopover.toggle()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showingHighlightPopover, arrowEdge: .bottom) {
+                highlightColorPopover
+            }
+        }
+        .background(.regularMaterial)
+        .background(isHighlighted ? activeHighlightColor.opacity(0.25) : Color.clear)
+        .clipShape(.rect(cornerRadius: 6, style: .continuous))
+        .help("Highlight")
+    }
+
+    @ViewBuilder private var highlightColorPopover: some View {
+        HStack(spacing: 10) {
+            ForEach(ManuscriptPalette.HighlightSwatch.highlightSwatches) { swatch in
+                let swiftUIColor = Color(nsColor: swatch.nsColor)
+
+                let isSelected = session.selectedHighlightColor == swatch.fill.sRGBColorCode
+
+                Button {
+                    session.toggleHighlight(swatch)
+                    showingHighlightPopover = false
+                } label: {
+                    Circle()
+                        .fill(swiftUIColor.gradient)
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            if isSelected {
+                                Circle()
+                                    .strokeBorder(.white, lineWidth: 2)
+                                    .padding(2)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+                }
+                .buttonStyle(.plain)
+                .help(swatch.name)
+            }
+
+            Divider()
+                .frame(height: 18)
+
+            // Remove highlight button
+            Button {
+                session.setInlineStyle(.highlight, enabled: false)
+                showingHighlightPopover = false
+            } label: {
+                Image(systemName: "nosign")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.plain)
+            .help("Remove Highlight")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
 
@@ -325,7 +534,7 @@ struct AlignmentPicker: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(.rect)
             }
-
+            .disabled(session.selectionInTable)
             .toggleStyle(.button)
             .buttonStyle(.plain)
         }
@@ -360,7 +569,7 @@ struct ParagraphTypeStyles: View {
         Menu {
             ForEach(1...6, id: \.self) { level in
                 Toggle(isOn: Binding(
-                    get: { !session.isBlockQuote && session.selectedListKind == nil && session.selectedHeadingLevel == level },
+                    get: { !session.isBlockQuote && !session.isCodeBlock && session.selectedListKind == nil && session.selectedHeadingLevel == level },
                     set: { isOn in
                         session.setHeadingLevel(isOn ? level : 0)
                     }
@@ -370,12 +579,12 @@ struct ParagraphTypeStyles: View {
                 .disabled(!session.canSetHeadingLevel)
             }
             Toggle("Body", isOn: Binding(
-                get: { !session.isBlockQuote && !session.selectionContainsList && session.selectedHeadingLevel == 0 },
+                get: { !session.isBlockQuote && !session.isCodeBlock && !session.selectionContainsList && session.selectedHeadingLevel == 0 },
                 set: { _ in
                     session.setBodyStyle()
                 }
             ))
-            .disabled(!session.canSetHeadingLevel && !(session.selectionContainsList && session.canSetListKind))
+            .disabled(!session.canSetBodyStyle)
             Divider()
             Toggle(isOn: Binding(get: { session.isBlockQuote }, set: { session.setBlockQuote($0) })) {
                 Label {
@@ -387,6 +596,10 @@ struct ParagraphTypeStyles: View {
                 .labelStyle(.titleAndIcon)
             }
             .disabled(!session.canSetBlockQuote)
+            Toggle(isOn: Binding(get: { session.isCodeBlock }, set: { session.setCodeBlock($0) })) {
+                Text("Code Block").monospaced()
+            }
+            .disabled(!session.canSetCodeBlock)
             Divider()
             // Unchecking the current list style turns it back into body text.
             ForEach(MarkdownListKind.allCases, id: \.self) { kind in
@@ -412,7 +625,7 @@ struct ParagraphTypeStyles: View {
         } label: {
             HStack {
                 // A `*` marks a selection that overrides its style.
-                Text((session.isBlockQuote ? "Block Quote" : session.selectedListKind?.title
+                Text((session.isCodeBlock ? "Code Block" : session.isBlockQuote ? "Block Quote" : session.selectedListKind?.title
                      ?? session.selectedHeadingLevel.map { $0 == 0 ? "Body" : "Heading \($0)" } ?? "Mixed")
                      + (session.selectionModifiesStyle ? "*" : ""))
                 .foregroundStyle(Color(style.theme.bodyText))

@@ -40,8 +40,8 @@ nonisolated struct FindPattern: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .emptyFindString: "Enter text to find."
-            case .invalidRegularExpression(let reason): "Invalid regular expression: \(reason)"
+            case .emptyFindString: String(localized: "Enter text to find.")
+            case .invalidRegularExpression(let reason): String(localized: "Invalid regular expression: \(reason)")
             }
         }
     }
@@ -174,7 +174,7 @@ enum FindAction {
     private func find(_ pattern: FindPattern, in textView: NSTextView, forward: Bool, includingSelection: Bool) -> NSRange? {
         let ranges = pattern.matches(in: textView.string).map(\.range)
         guard !ranges.isEmpty else {
-            session?.findMessage = "Not found"
+            session?.findMessage = String(localized: "Not found")
             return nil
         }
         let selection = textView.selectedRange()
@@ -190,7 +190,7 @@ enum FindAction {
         textView.setSelectedRange(range)
         textView.scrollRangeToVisible(range)
         textView.showFindIndicator(for: range)
-        session?.findMessage = "\(index + 1) of \(ranges.count)"
+        session?.findMessage = String(localized: "\(index + 1) of \(ranges.count)")
         return range
     }
 
@@ -204,7 +204,7 @@ enum FindAction {
             if textView.shouldChangeText(in: match.range, replacementString: replacement) {
                 textView.textStorage?.replaceCharacters(in: match.range, with: replacement)
                 textView.didChangeText()
-                textView.undoManager?.setActionName("Replace")
+                textView.undoManager?.setActionName(String(localized: "Replace"))
                 textView.setSelectedRange(NSRange(location: match.range.location + (replacement as NSString).length, length: 0))
             }
         }
@@ -216,7 +216,7 @@ enum FindAction {
         let text = textView.string
         let matches = pattern.matches(in: text)
         guard !matches.isEmpty else {
-            session?.findMessage = "Not found"
+            session?.findMessage = String(localized: "Not found")
             return
         }
         let template = FindStrings.shared.replacementString
@@ -231,7 +231,7 @@ enum FindAction {
         }
         storage.endEditing()
         textView.didChangeText()
-        textView.undoManager?.setActionName("Replace All")
-        session?.findMessage = matches.count == 1 ? "Replaced 1 match" : "Replaced \(matches.count) matches"
+        textView.undoManager?.setActionName(String(localized: "Replace All"))
+        session?.findMessage = matches.count == 1 ? String(localized: "Replaced 1 match") : String(localized: "Replaced \(matches.count) matches")
     }
 }
