@@ -109,6 +109,59 @@ final class BibliographyBrowserModel {
         return keys.isEmpty ? nil : "[" + keys.map { "@\($0)" }.joined(separator: "; ") + "]"
     }
 
+    @MainActor
+    func copyFormattedCitation(ids: Set<String>, in library: BibLibrary) {
+        let entries = library.entries.filter { ids.contains($0.id) }
+        guard !entries.isEmpty else { return }
+
+        // Always read the latest saved citationStyle ID ("apa", "chicago-author-date", "mla", etc.)
+        let activeStyleID = ManuscriptExportSettings.saved.citationStyle
+        guard let csl = (try? CitationStyleLibrary.shared.style(activeStyleID))
+            ?? (try? CitationStyleLibrary.shared.style("apa")) else { return }
+
+        let citeMarkers = entries.map { "[@\($0.key)]" }.joined(separator: " ")
+        let source = NSAttributedString(string: citeMarkers)
+        let settings = ManuscriptExportSettings()
+
+        let citationSource = ManuscriptCitationSource(
+            style: csl,
+            items: entries.map(\.citation),
+            referencesTitle: ""
+        )
+
+        let (renderedText, _) = ManuscriptPDF.manuscriptText(
+            source,
+            baseURL: nil,
+            style: MarkdownStyleSheet.export(settings.style),
+            settings: settings,
+            citations: citationSource
+        )
+
+        // 5. Strip the inline "[@key]" paragraph at the top so only the bibliography entries remain
+        let fullString = renderedText.string as NSString
+        let firstNewline = fullString.range(of: "\n")
+        let bibRange = firstNewline.location != NSNotFound
+            ? NSRange(location: firstNewline.location + 1, length: fullString.length - (firstNewline.location + 1))
+            : NSRange(location: 0, length: renderedText.length)
+        let bibliographyAttributed = renderedText.attributedSubstring(from: bibRange)
+
+        // 6. Write Zotero-style Rich Text (.rtf) + plain text (.string) to NSPasteboard.general
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+
+        if let rtfData = try? bibliographyAttributed.data(
+            from: NSRange(location: 0, length: bibliographyAttributed.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        ) {
+            pasteboard.setData(rtfData, forType: .rtf)
+        }
+
+        let plain = bibliographyAttributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        pasteboard.setString(plain, forType: .string)
+    }
+
+
+
     func copy(ids: Set<String>, in library: BibLibrary, source: Bool = false) {
         let text: String?
         if source, let document = library.document {

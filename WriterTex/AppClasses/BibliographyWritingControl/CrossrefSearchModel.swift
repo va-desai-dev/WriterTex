@@ -235,42 +235,6 @@ final class CrossrefSearchModel {
         requestID = UUID()
         isSearching = false
     }
-    func add(_ source: AcademicSource, to destination: URL) {
-
-        let entryText = BibTeX.entry(for: source.citation)
-
-        // 2. Set pasteboard contents for standard user convenience
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entryText, forType: .string)
-        
-        // 3. Resolve the target file path from your library model
-        // Assuming destination has a URL property referencing the local .bib file
-        let fileURL = destination
-
-        // 4. Safely append the entry block to the end of the file
-        // Wrapping in a new line prevents broken formatting if the file doesn't end in a trailing break
-        let formattedText = "\n\(entryText)"
-        guard let data = formattedText.data(using: .utf8) else { return }
-
-        do {
-            if FileManager.default.fileExists(atPath: fileURL.path()) {
-                let fileHandle = try FileHandle(forWritingTo: fileURL)
-                try fileHandle.seekToEnd() // Advance the stream marker to the absolute end of file
-                try fileHandle.write(contentsOf: data) // Commit the byte stream
-                try fileHandle.close() // Release file system resource hold
-
-                message = String(localized: "Appended new entry to bibliography file.")
-            } else {
-                // Fallback: Create the file if it does not exist yet
-                try data.write(to: fileURL, options: .atomic)
-                message = String(localized: "Created bibliography file and added entry.")
-            }
-        } catch {
-            message = String(localized: "File Write Error: \(error.localizedDescription)")
-        }
-    }
-
-
     func copy(_ source: AcademicSource) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(BibTeX.entry(for: source.citation), forType: .string)

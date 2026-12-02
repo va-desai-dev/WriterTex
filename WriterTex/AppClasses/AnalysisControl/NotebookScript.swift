@@ -82,10 +82,17 @@ nonisolated enum NotebookScript {
                 [true] + columns.dropFirst().map { _ in false }
             case .linearRegression(_, let predictors):
                 [true] + predictors.map { !$0.isCategorical }
+            case .pathModel:
+                columns.map { _ in true }
         }
         var used: Set<String> = []
         return zip(columns, numeric).map { column, isNumeric in
-            let base = Self.identifier(column.label, fallback: column.index)
+            let base: String
+            if case .pathModel = step.operation {
+                base = "v\(column.index + 1)"
+            } else {
+                base = Self.identifier(column.label, fallback: column.index)
+            }
             var name = base
             var suffix = 2
             while used.contains(name) {
@@ -237,7 +244,161 @@ nonisolated enum NotebookScript {
 
                 """
                 return script
+            case .pathModel(let model):
+                return Self.pathModel(model, step: step, terms: terms)
         }
+    }
+
+    private static func pathModel(_ model: ObservedPathModel, step: AnalysisStep, terms: [Term]) -> String {
+        guard (try? model.intervals.validate()) != nil, let routes = try? model.routes() else {
+            return "stop(\"Invalid observed path model or confidence interval options\")\n"
+        }
+        let names = Dictionary(uniqueKeysWithValues: terms.map { ($0.index, $0.name) })
+        var script = "# Recursive observed scalar model; common complete cases for every equation.\n"
+        script += "d[] <- lapply(d, function(v) { v[!is.finite(v)] <- NA_real_; v })\n"
+        if step.missing == .fail { script += "if (anyNA(d)) stop(\"Missing or unusable values in path model\")\n" }
+        script += "d <- d[complete.cases(d), , drop = FALSE]\n"
+        script += "path_b <- numeric(\(model.paths.count))\n"
+        script += "path_beta <- numeric(length(path_b))\n"
+        if model.intervals.method == .delta {
+            script += "path_beta_if <- matrix(0, nrow(d), length(path_b))\n"
+        }
+        script += "path_cov <- matrix(0, \(model.paths.count), \(model.paths.count))\npath_equations <- list()\n"
+        for outcome in model.columns {
+            let incoming = model.paths.indices.filter { model.paths[$0].target.index == outcome.index }
+            guard !incoming.isEmpty else { continue }
+            let predictors = incoming.map { names[model.paths[$0].source.index]! }
+            script += "model <- lm(\(names[outcome.index]!) ~ \(predictors.joined(separator: " + ")), data = d)\n"
+            script += "if (df.residual(model) <= 0 || anyNA(coef(model))) stop(\"Insufficient rows or collinear predictors\")\n"
+            script += "print(summary(model))\nprint(confint(model))\n"
+            let edgeIndexes = "c(" + incoming.map { String($0 + 1) }.joined(separator: ", ") + ")"
+            let predictorNames = "c(" + predictors.map(Self.quote).joined(separator: ", ") + ")"
+            script += "path_cov[\(edgeIndexes), \(edgeIndexes)] <- vcov(model)[-1, -1, drop = FALSE]\n"
+            script += "path_equations[[length(path_equations) + 1L]] <- list(outcome = \(Self.quote(names[outcome.index]!)), predictors = \(predictorNames), edges = \(edgeIndexes))\n"
+            script += "path_y <- d[[\(Self.quote(names[outcome.index]!))]]\n"
+            if model.intervals.method == .delta {
+                script += "path_slope_if <- nrow(d) * sweep(model.matrix(model) %*% summary(model)$cov.unscaled, 1, resid(model), `*`)\n"
+            }
+            for (position, edge) in incoming.enumerated() {
+                script += "path_b[\(edge + 1)] <- unname(coef(model)[\(position + 2)])\n"
+                script += "path_x <- d[[\(Self.quote(predictors[position]))]]\npath_ratio <- sd(path_x) / sd(path_y)\n"
+                script += "path_beta[\(edge + 1)] <- path_b[\(edge + 1)] * path_ratio\n"
+                if model.intervals.method == .delta {
+                    script += """
+                    path_x2 <- (path_x - mean(path_x))^2
+                    path_y2 <- (path_y - mean(path_y))^2
+                    path_beta_if[, \(edge + 1)] <- path_ratio * path_slope_if[, \(position + 2)] +
+                      path_beta[\(edge + 1)] * .5 * (path_x2 / mean(path_x2) - path_y2 / mean(path_y2))
+
+                    """
+                }
+            }
+        }
+        var expressions: [String] = []
+        var labels: [String] = []
+        var kinds: [String] = []
+        func append(_ selected: [[Int]], label: String, kind: String) {
+            let products = selected.map { route in "c(" + route.map { String($0 + 1) }.joined(separator: ", ") + ")" }
+            expressions.append("list(" + products.joined(separator: ", ") + ")")
+            labels.append(Self.quote(label))
+            kinds.append(Self.quote(kind))
+        }
+        for route in routes where route.count > 1 {
+            let label = ([model.paths[route[0]].source.label] + route.map { model.paths[$0].target.label }).joined(separator: " → ")
+            append([route], label: label, kind: "Specific indirect")
+        }
+        for source in model.columns {
+            for target in model.columns where source.index != target.index {
+                let connecting = routes.filter {
+                    model.paths[$0[0]].source.index == source.index && model.paths[$0.last!].target.index == target.index
+                }
+                guard !connecting.isEmpty else { continue }
+                let label = "\(source.label) → \(target.label)"
+                append(connecting.filter { $0.count > 1 }, label: label, kind: "Total indirect")
+                append(connecting, label: label, kind: "Total")
+            }
+        }
+        script += "path_effects <- list(\(expressions.joined(separator: ", ")))\n"
+        script += """
+        path_value <- function(routes, b) sum(vapply(routes, function(route) prod(b[route]), numeric(1)))
+        path_values <- vapply(path_effects, path_value, numeric(1), b = path_b)
+        path_beta_values <- vapply(path_effects, path_value, numeric(1), b = path_beta)
+        # B and fully standardized beta effect confidence intervals.
+        # Direct-path tests above remain analytical OLS tests.
+
+        """
+        switch model.intervals.method {
+        case .delta:
+            script += """
+            # Full within-equation vcov(lm); zero cross-equation covariance under
+            # the recursive model's independent-error assumption. OLS df scaling,
+            # not lavaan's ML variance scaling.
+            path_gradient <- function(routes, b) {
+              g <- numeric(length(b))
+              for (route in routes) for (edge in route) g[edge] <- g[edge] + prod(b[route[route != edge]])
+              g
+            }
+            path_ci <- t(vapply(path_effects, function(routes) {
+              g <- path_gradient(routes, path_b)
+              variance <- drop(t(g) %*% path_cov %*% g)
+              path_value(routes, path_b) + c(-1, 1) * qnorm(.975) * sqrt(max(0, variance))
+            }, numeric(2)))
+            # Joint empirical delta method includes estimated standard deviations
+            # and their covariance with slopes; var(IF) / n uses divisor n - 1.
+            path_beta_ci <- t(vapply(path_effects, function(routes) {
+              influence <- drop(path_beta_if %*% path_gradient(routes, path_beta))
+              path_value(routes, path_beta) + c(-1, 1) * qnorm(.975) * sqrt(var(influence) / nrow(d))
+            }, numeric(2)))
+
+            """
+        case .bootstrap:
+            script += """
+            # Match WriterTex's MRG32k3a state exactly: six copies of the recorded
+            # seed, rather than R's different set.seed() initialization.
+            RNGkind("L'Ecuyer-CMRG", normal.kind = "Inversion", sample.kind = "Rejection")
+            .Random.seed <- c(.Random.seed[1], rep(\(model.intervals.seed)L, 6))
+            path_iterations <- \(model.intervals.iterations)L
+            if (length(path_effects) > 20000000 / path_iterations / 2) stop("Too many effects for the requested bootstrap iterations")
+            path_draws <- matrix(NA_real_, path_iterations, length(path_effects))
+            path_beta_draws <- path_draws
+            path_ok <- rep(FALSE, path_iterations)
+            for (iteration in seq_len(path_iterations)) {
+              draw <- floor(runif(nrow(d)) * nrow(d)) + 1L
+              resampled <- d[draw, , drop = FALSE]
+              b <- numeric(length(path_b))
+              beta <- b
+              valid <- TRUE
+              for (equation in path_equations) {
+                fit <- lm(reformulate(equation$predictors, equation$outcome), data = resampled)
+                if (fit$rank < length(coef(fit)) || any(!is.finite(coef(fit)))) { valid <- FALSE; break }
+                b[equation$edges] <- unname(coef(fit)[-1])
+                y_sd <- sd(resampled[[equation$outcome]])
+                x_sd <- vapply(resampled[equation$predictors], sd, numeric(1))
+                if (!is.finite(y_sd) || y_sd <= 0 || any(!is.finite(x_sd) | x_sd <= 0)) { valid <- FALSE; break }
+                beta[equation$edges] <- b[equation$edges] * x_sd / y_sd
+              }
+              if (!valid) next
+              values <- vapply(path_effects, path_value, numeric(1), b = b)
+              beta_values <- vapply(path_effects, path_value, numeric(1), b = beta)
+              if (any(!is.finite(c(values, beta_values)))) next
+              path_draws[iteration, ] <- values
+              path_beta_draws[iteration, ] <- beta_values
+              path_ok[iteration] <- TRUE
+            }
+            if (sum(path_ok) < max(200, ceiling(.9 * path_iterations))) stop("Too few successful bootstrap draws (at least 200 and 90% required)")
+            cat("Percentile bootstrap:", sum(path_ok), "successful of", path_iterations,
+                "attempted; excluded", sum(!path_ok), "; seed", \(model.intervals.seed), "\\n")
+            # Percentile bounds use effect quantiles directly, without bootstrap SEs.
+            path_ci <- t(apply(path_draws[path_ok, , drop = FALSE], 2, quantile,
+                               probs = c(.025, .975), type = 7, names = FALSE))
+            # Standardization is recomputed within each draw, not fixed to original SDs.
+            path_beta_ci <- t(apply(path_beta_draws[path_ok, , drop = FALSE], 2, quantile,
+                                    probs = c(.025, .975), type = 7, names = FALSE))
+
+            """
+        }
+        script += "print(data.frame(effect = c(\(labels.joined(separator: ", "))), kind = c(\(kinds.joined(separator: ", "))), B = path_values, CI.lower = path_ci[, 1], CI.upper = path_ci[, 2], beta = path_beta_values, beta.CI.lower = path_beta_ci[, 1], beta.CI.upper = path_beta_ci[, 2]))\n"
+        return script
     }
 
     private static func quote(_ text: String) -> String {

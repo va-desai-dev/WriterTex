@@ -15,8 +15,8 @@ struct CrossrefSortPopover: View {
                 if model.sortKey != .relevance {
                     Divider()
                     HStack {
-                        Toggle(model.sortKey == .year ? "Oldest" : "A to Z", isOn: $model.sortOrder.selects(.forward))
-                        Toggle(model.sortKey == .year ? "Newest" : "Z to A", isOn: $model.sortOrder.selects(.reverse))
+                        Toggle(model.sortKey == .year ? String(localized: "Oldest") : String(localized: "A to Z"), isOn: $model.sortOrder.selects(.forward))
+                        Toggle(model.sortKey == .year ? String(localized: "Newest") : String(localized: "Z to A"), isOn: $model.sortOrder.selects(.reverse))
                     }
                 }
             }

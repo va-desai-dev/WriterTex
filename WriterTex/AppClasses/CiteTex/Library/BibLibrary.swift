@@ -2,18 +2,12 @@
 //  BibLibrary.swift
 //  WriterTex
 //
-//  The model behind the bibliography views: one per manuscript. It holds the
-//  .bib that manuscript has chosen, kept live as it changes, and drains CiteTex
-//  captures into it when this manuscript is the capture target.
-//
-//  Carved from Writerly's CitationLibrary. Dropped: the App Group JSON library,
-//  import/export, key renaming, repair, and APA 7 gap tracking. The .bib is now
-//  the library, so there is nothing to import into or export out of.
+//  A bibliography reader/editor. Managed libraries own durable data in the app
+//  Library; document-local instances forward edits and observe that same data.
 //
 
 import Foundation
 import AppKit
-import UniformTypeIdentifiers
 import Combine
 
 @MainActor
@@ -24,6 +18,16 @@ final class BibLibrary: ObservableObject {
     /// The project's chosen .bib, or nil when none is chosen yet.
     @Published private(set) var fileURL: URL?
     @Published private(set) var document: BibDocument?
+    @Published private(set) var managedID: UUID?
+    @Published private(set) var displayName: String?
+    @Published var showsLibraryPicker = false
+    weak var undoManager: UndoManager?
+    var hasBibliography: Bool { document != nil || fileURL != nil }
+    var libraryStore: BibLibraryStore { store ?? .shared }
+    private var store: BibLibraryStore?
+    private var source: BibLibrary?
+    private var sourceSubscriptions: Set<AnyCancellable> = []
+    private var storeSubscription: AnyCancellable?
     /// Captures from the Safari extension not yet written to a .bib.
     @Published private(set) var pendingCaptures = 0
     @Published private(set) var isCaptureTarget = false
@@ -44,10 +48,72 @@ final class BibLibrary: ObservableObject {
     /// Edits run one at a time, in order: each re-reads the file, and two
     /// overlapping read-modify-writes would lose one of the edits.
     private var editQueue: Task<Void, Never>?
+    /// Package libraries commit through their document instead of writing a loose file.
+    private var saveDocument: ((BibDocument, UndoManager?) throws -> Void)?
+
+    init(document: BibDocument, id: UUID, name: String?, inbox: CiteTexInbox?,
+         onChange: @escaping (BibDocument, UndoManager?) throws -> Void) {
+        projectID = id
+        projectRoot = URL(fileURLWithPath: "/")
+        selections = BibSelectionStore()
+        self.inbox = inbox
+        autoAcceptCaptures = true
+        self.document = document
+        managedID = id
+        displayName = name
+        saveDocument = onChange
+        watchInbox()
+    }
+
+    convenience init(source: BibLibrary, store: BibLibraryStore) {
+        self.init(projectID: UUID(), root: store.url, inbox: nil, store: store)
+        attachLibrary(source)
+    }
+
+    private func attachLibrary(_ library: BibLibrary) {
+        fileWatch?.stop()
+        fileWatch = nil
+        loadTask?.cancel()
+        sourceSubscriptions.removeAll()
+        source = library
+        fileURL = nil
+        managedID = library.managedID
+        displayName = library.displayName
+        library.$document.sink { [weak self] in self?.document = $0 }.store(in: &sourceSubscriptions)
+        library.$lastMessage.sink { [weak self] in self?.lastMessage = $0 }.store(in: &sourceSubscriptions)
+        if isCaptureTarget, let managedID {
+            UserDefaults.standard.set(managedID.uuidString, forKey: "WriterTex.captureLibrary")
+        }
+        inboxChanged()
+    }
+
+    func selectManaged(_ id: UUID) {
+        guard let library = libraryStore.library(id) else {
+            lastMessage = String(localized: "This bibliography is not in WriterTex’s Research Library.")
+            return
+        }
+        selections.setManagedLibrary(id, name: library.displayName ?? "References")
+        attachLibrary(library)
+    }
+
+    func restoreSelection() {
+        let restoredURL = selections.bibURL(forProject: projectID, root: projectRoot)
+        if let id = selections.managedLibraryID {
+            if let library = libraryStore.library(id) { attachLibrary(library) }
+            else { attach(nil) }
+        } else {
+            attach(restoredURL)
+        }
+    }
+
+    func updateDocument(_ document: BibDocument?) {
+        self.document = document
+    }
 
     /// The library that receives Safari captures. There is one inbox and
     /// possibly several open projects; the capture belongs in exactly one.
     private static weak var captureTarget: BibLibrary?
+    private static var captureQueue: Task<Void, Never>?
 
     /// - Parameters:
     ///   - projectID: The host's stable project identity; the .bib choice is
@@ -58,13 +124,28 @@ final class BibLibrary: ObservableObject {
                 root: URL,
                 selections: any BibSelectionStoring = BibSelectionStore(),
                 inbox: CiteTexInbox? = CiteTexInbox(),
-                autoAcceptCaptures: Bool = true) {
+                autoAcceptCaptures: Bool = true,
+                store: BibLibraryStore? = nil) {
         self.projectID = projectID
         self.projectRoot = root
         self.selections = selections
         self.inbox = inbox
         self.autoAcceptCaptures = autoAcceptCaptures
+        self.store = store
+        watchInbox()
+        restoreSelection()
+        storeSubscription = store?.$package.sink { [weak self] package in
+            guard let self, self.source == nil, let id = self.selections.managedLibraryID,
+                  package.canonicalID(id) != nil else { return }
+            // Store publishes before installing newly imported libraries.
+            Task { [weak self] in
+                guard let self, self.source == nil else { return }
+                self.restoreSelection()
+            }
+        }
+    }
 
+    private func watchInbox() {
         if let inbox {
             do {
                 try inbox.prepare()
@@ -73,13 +154,7 @@ final class BibLibrary: ObservableObject {
             } catch {
                 lastMessage = String(localized: "CiteTex inbox unavailable: \(error.localizedDescription)")
             }
-            // The first project opened receives captures until another claims them.
-            if Self.captureTarget == nil { Self.captureTarget = self; isCaptureTarget = true }
             refreshPending()
-        }
-
-        if let saved = selections.bibURL(forProject: projectID, root: root) {
-            attach(saved)
         }
     }
 
@@ -99,16 +174,8 @@ final class BibLibrary: ObservableObject {
         attach(url)
     }
 
-    /// An open panel for a .bib anywhere on this Mac.
-    func chooseOtherFile() {
-        let panel = NSOpenPanel()
-        panel.title = String(localized: "Choose Bibliography")
-        panel.message = String(localized: "Choose the .bib file this project cites from.")
-        panel.allowedContentTypes = [UTType(filenameExtension: "bib") ?? .plainText, .plainText]
-        panel.directoryURL = fileURL?.deletingLastPathComponent() ?? projectRoot
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        select(url)
-    }
+    /// The chooser offers managed libraries as well as importing a file from Finder.
+    func chooseOtherFile() { showsLibraryPicker = true }
 
     /// The path as the picker shows it: relative inside the project.
     func displayPath(_ url: URL) -> String {
@@ -116,7 +183,11 @@ final class BibLibrary: ObservableObject {
     }
 
     private func attach(_ url: URL?) {
-        guard url != fileURL else { return }
+        guard url != fileURL || source != nil || managedID != nil else { return }
+        sourceSubscriptions.removeAll()
+        source = nil
+        managedID = nil
+        displayName = url?.lastPathComponent
         fileWatch?.stop()
         fileWatch = nil
         loadTask?.cancel()
@@ -155,10 +226,24 @@ final class BibLibrary: ObservableObject {
 
     // MARK: - Editing
 
-    func delete(ids: Set<String>) {
+    func append(_ citations: [Citation]) {
+        let target = source ?? self
+        let manager = undoManager
         enqueue {
             do {
-                try await self.apply { doc in
+                try await target.apply(undoManager: manager) { $0.append(citations).summary }
+            } catch {
+                self.lastMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func delete(ids: Set<String>) {
+        let target = source ?? self
+        let manager = undoManager
+        enqueue {
+            do {
+                try await target.apply(undoManager: manager) { doc in
                     let n = doc.remove(ids: ids)
                     return n > 0 ? String(localized: "Removed \(n) entries.") : nil
                 }
@@ -171,9 +256,11 @@ final class BibLibrary: ObservableObject {
     /// Rewrites one entry in place; the rest of the file is untouched.
     /// `original` is the entry's source when editing began.
     func replace(id: String, original: String, with replacement: String) {
+        let target = source ?? self
+        let manager = undoManager
         enqueue {
             do {
-                try await self.apply { doc in
+                try await target.apply(undoManager: manager) { doc in
                     doc.replace(id: id, expected: original, with: replacement)
                         ? String(localized: "Saved @\(id).")
                         : String(localized: "@\(id) changed on disk; reopen it to edit.")
@@ -195,7 +282,16 @@ final class BibLibrary: ObservableObject {
     /// Every edit starts from the file as it is *now*, not from the last load:
     /// the user may have saved from the editor a moment ago, inside the
     /// watcher's debounce window, and that edit must not be overwritten.
-    private func apply(_ body: (inout BibDocument) -> String?) async throws {
+    private func apply(undoManager: UndoManager? = nil, _ body: (inout BibDocument) -> String?) async throws {
+        if let saveDocument {
+            guard var doc = document else { throw CocoaError(.fileNoSuchFile) }
+            let before = doc.text
+            let message = body(&doc)
+            if doc.text != before { try saveDocument(doc, undoManager) }
+            document = doc
+            if let message { lastMessage = message }
+            return
+        }
         guard let url = fileURL else { return }
         loadTask?.cancel()
         var doc: BibDocument
@@ -239,16 +335,19 @@ final class BibLibrary: ObservableObject {
     /// Moves every waiting capture into this project's .bib. A capture leaves
     /// the inbox only once the .bib write has succeeded.
     func acceptCaptures() {
-        enqueue {
-            guard let inbox = self.inbox else { return }
-            guard self.fileURL != nil else {
-                self.lastMessage = String(localized: "Choose a .bib file to receive captured citations.")
+        let target = source ?? self
+        let previous = Self.captureQueue
+        Self.captureQueue = Task {
+            await previous?.value
+            guard Self.captureTarget === self, let inbox = self.inbox else { return }
+            guard target.hasBibliography else {
+                self.lastMessage = String(localized: "Choose a bibliography to receive captured citations.")
                 return
             }
             do {
                 let captured = try inbox.pending()
                 guard !captured.isEmpty else { return }
-                try await self.apply { doc in doc.append(captured).summary }
+                try await target.apply { doc in doc.append(captured).summary }
                 try inbox.discard(keys: Set(captured.map(\.id)))
             } catch {
                 self.lastMessage = String(localized: "Could not add captures: \(error.localizedDescription)")
@@ -259,7 +358,7 @@ final class BibLibrary: ObservableObject {
 
     private func inboxChanged() {
         refreshPending()
-        if autoAcceptCaptures, isCaptureTarget, fileURL != nil, pendingCaptures > 0 {
+        if autoAcceptCaptures, isCaptureTarget, hasBibliography, pendingCaptures > 0 {
             acceptCaptures()
         }
     }

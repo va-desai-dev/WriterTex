@@ -457,6 +457,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
+            guard let textView, !textView.hasMarkedText() else { return }
             if !isEdited {
                 isEdited = true
                 parent.model.markPendingMarkdownEdited()

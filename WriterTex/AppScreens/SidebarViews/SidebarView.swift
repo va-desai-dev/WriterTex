@@ -113,7 +113,7 @@ struct ManuscriptSidebar: View {
                     List {
                         Section("Manuscript") {
                             DocumentRow(title: session.title,
-                                        detail: session.editor.selectedFile?.deletingLastPathComponent().path ?? "Not saved yet",
+                                        detail: session.editor.selectedFile?.deletingLastPathComponent().path ?? String(localized: "Not saved yet"),
                                         icon: AppModes.files.fileIcon, url: session.editor.selectedFile)
                         }
                         Section("Bibliography") {
@@ -138,12 +138,12 @@ private struct ManuscriptBibliographyRow: View {
     @ObservedObject var file: ManuscriptFile
 
     var body: some View {
-        if let url = library.fileURL {
-            DocumentRow(title: url.lastPathComponent, detail: "\(library.entries.count) citations",
-                        icon: Image(systemName: "books.vertical"), url: url)
+        if library.hasBibliography {
+            DocumentRow(title: library.displayName ?? String(localized: "Bibliography"), detail: String(localized: "\(library.entries.count) citations"),
+                        icon: Image(systemName: "books.vertical"), url: library.fileURL)
                 .contextMenu {
-                    Button("Choose Another File…", action: library.chooseOtherFile)
-                    Button("Stop Using This File") { library.select(nil) }
+                    Button("Choose from Research Library…", action: library.chooseOtherFile)
+                    Button("Stop Using This Bibliography") { library.select(nil) }
                 }
         } else if let missing = file.unreachableBibliography {
             DocumentRow(title: missing, detail: "Not available on this Mac", icon: Image(systemName: "exclamationmark.triangle"), url: nil)
@@ -166,13 +166,13 @@ struct DocumentRow: View {
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).lineLimit(1).truncationMode(.middle)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                Text(title.removingPathExtension).lineLimit(1).truncationMode(.tail)
+                    .font(.headline).bold()
             }
         } icon: {
             icon
         }
-        .help(url?.path ?? title)
+        .help(url?.path.removingPathExtension ?? title.removingPathExtension)
         .contextMenu {
             if let url {
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -194,14 +194,18 @@ struct NotebookSidebar: View {
         List(selection: $selection) {
             Section("Datasets") {
                 ForEach(model.availableDatasets, id: \.self) { name in
-                    Label(name, systemImage: "tablecells")
+                    Label(name.removingPathExtension, systemImage: "tablecells")
                         .tag(name)
                         .contextMenu {
                             Button("Duplicate") {
-                                if let copy = model.duplicateDataset(name) { selection = copy }
+                                if let copy = model.duplicateDataset(name.removingPathExtension) {
+                                    selection = copy
+                                }
                             }
                             .disabled(model.availableDatasets.count >= NotebookPackage.datasetLimit)
-                            Button("Remove from Notebook…", role: .destructive) { pendingRemoval = name }
+                            Button("Remove from Notebook…", role: .destructive) {
+                                pendingRemoval = name.removingPathExtension
+                            }
                         }
                 }
             }
@@ -235,7 +239,7 @@ struct NotebookSidebar: View {
         )) {
             Button("OK", role: .cancel) { }
         } message: { Text(importFailure ?? "") }
-        .confirmationDialog("Remove “\(pendingRemoval ?? "")” from the notebook?", isPresented: Binding(
+            .confirmationDialog("Remove “\(pendingRemoval ?? "")” from the notebook?", isPresented: Binding(
             get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
         ), titleVisibility: .visible) {
             Button("Remove", role: .destructive) {

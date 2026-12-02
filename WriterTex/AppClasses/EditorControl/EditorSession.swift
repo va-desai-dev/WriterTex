@@ -356,11 +356,21 @@ import UniformTypeIdentifiers
             guard response == .OK, self.finder?.textView === view, let url = panel.url,
                   let image = NSImage(contentsOf: url) else { return }
 
-            window.makeFirstResponder(view)
             let alt = url.deletingPathExtension().lastPathComponent
-            view.insertFigure(image: image, alt: alt, url: url.path)
-            self.updateFormattingState(from: view)
+            self.insertFigure(image: image, alt: alt, source: url.path)
         }
+    }
+
+    /// File imports and generated diagrams share the manuscript's embedded-figure path.
+    @MainActor
+    @discardableResult
+    func insertFigure(image: NSImage, alt: String, source: String = "") -> Bool {
+        guard let view = finder?.textView as? MarkdownRichTextView,
+              let window = view.window, view.isEditable, view.canInsertTable else { return false }
+        window.makeFirstResponder(view)
+        let inserted = view.insertFigure(image: image, alt: alt, url: source)
+        updateFormattingState(from: view)
+        return inserted
     }
 
     /// Reveals the find bar and puts focus in its search field.

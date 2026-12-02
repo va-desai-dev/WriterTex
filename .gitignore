@@ -6,7 +6,7 @@
 # ---------------------------------------------------------------------------
 
 # --- User-specific Xcode state (never commit: contains local paths, window
-# --- layouts, breakpoints, and the developer's account name) ----------------
+# --- layouts, breakpoints, and the developer's account name) ---------------
 xcuserdata/
 *.xcuserstate
 *.xcuserdatad/
@@ -42,8 +42,8 @@ _Archives/
 _Screenshots/
 
 # --- Swift Package Manager ---------------------------------------------------
-# .swiftpm holds per-user SPM state; Package.resolved is checked in on purpose
-# so dependency versions stay pinned for everyone.
+# .swiftpm holds per-user SPM state; Package.resolved is checked in on purpose-
+# so dependency versions stay pinned for everyone -----------------------------
 .swiftpm/
 Packages/
 .netrc

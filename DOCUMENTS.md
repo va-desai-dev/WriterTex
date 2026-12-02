@@ -1,30 +1,64 @@
 # Documents
 
-WriterTex is a document app. Each window is one document, opened, saved and
-recovered by macOS like any other: Open Recent, Save As, Duplicate, Rename,
-Move To, Revert To, autosave and Versions all come from the system. There are
-two kinds, and neither shows the other's tools.
+Manuscripts and analysis notebooks are documents, opened, saved and recovered
+by macOS. Research Library is a single app-wide window over the shared bibliography
+store; it does not create or open document snapshots.
 
 | Kind | File | Holds |
 | :-- | :-- | :-- |
-| Manuscript | `Name.wrtx` | The text, and a link to the one `.bib` it cites |
+| Manuscript | `Name.wrtx` | The text and its active bibliography identity |
 | Analysis notebook | `Name.wrstatx` | Steps, missing-value codes, and every CSV they read |
+
+## Research Library
+
+**File → Research Library** or **Open Research Library** on the welcome screen
+opens the same persistent catalog every time. **Import .bib Files** copies files
+chosen in Finder into WriterTex's sandboxed Library/Application Support/WriterTex
+container. Comments, macros and original encodings are preserved. Importing the
+same bibliography again reuses the existing library when its name and contents
+match. A changed file remains separate, so it cannot overwrite existing research.
+
+Double-click a reference to edit its fields; search Crossref to add papers to the
+selected bibliography. Edits immediately reach every manuscript using that library
+and are saved to the app's container. **Export Selected .bib** remains available
+for other applications.
+
+Standalone `.bibworkspace` documents are deprecated. They no longer appear in
+New, Open, recent documents, or the welcome screen, and there is no workspace
+snapshot export action. Existing external files are left on disk. The internal
+`Library.bibworkspace` storage format remains in place for compatibility.
+
+On the first launch of the updated app, exact snapshot copies within a filename
+family are consolidated. Distinct contents are kept. Saved manuscript identities
+and Safari destination preferences continue to resolve to the surviving library.
+This is a one-time repair; intentionally creating new empty bibliographies later
+still creates separate libraries.
 
 ## Manuscripts and their bibliography
 
-A `.wrtx` is a single file: the manuscript's native rich text plus the styles
-RTF cannot express (heading levels, code and citation spans, and the font
-family the author picked for a run in the toolbar). A manuscript
-cites from exactly one `.bib`, which can be anywhere on the Mac. Choose it, or
-create a new one, from the References inspector; choosing it is an undoable
-edit that is saved with the manuscript.
+A `.wrtx` stores its native rich text, styles, and the identity of its active
+bibliography. In References, choose **Choose from Research Library**. The chooser
+searches existing library names and can import `.bib` files from anywhere Finder
+allows. Importing adds a managed copy; **Use Bibliography** selects it for the
+manuscript. No intermediate export is needed.
 
-The `.bib` is linked, never copied, so the same bibliography can serve several
-manuscripts and stays usable in other tools. Citation edits and Safari captures
-from CiteTex are written straight into it. The link stores a security-scoped
-bookmark, so on this Mac the file reopens without asking again, plus its last
-known path. On another Mac the bookmark means nothing: the inspector names the
-missing file and offers Locate….
+Multiple manuscripts can use the same bibliography. Crossref additions, reference
+edits, and Safari captures appear in all of them. Choosing a library and editing
+its references support Undo. Undo refuses to overwrite a bibliography changed
+subsequently in another window. Older manuscripts with external security-scoped
+`.bib` links continue to work; choosing a managed library replaces that link.
+On another Mac, import the exported `.bib` into Research Library and choose it
+again in the manuscript.
+
+## Safari captures
+
+Choose a destination in the **CiteTex menu bar menu**, or select a bibliography in
+a research window and choose **Send Safari Captures Here**. Managed destinations
+stay available even when all manuscript and Research Library windows are closed.
+The selected managed destination is remembered across app launches. WriterTex
+must be running to drain the Safari extension's inbox; otherwise captures wait
+there until it opens. A capture is removed from that inbox only after the shared
+library has been written successfully. Failed writes leave captures pending.
 
 ## Notebooks and their datasets
 

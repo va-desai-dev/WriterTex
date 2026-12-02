@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Compile and run native checks against an existing Debug build of WriterTex.
 
-Usage: python3 Tests/run-checks.py <DerivedData> [CheckFile.swift ...]
+Usage: python3 Tests/run-checks.py <DerivedData> [CheckFile.swift|CheckFile.py ...]
 
-With no check files, runs every `*Checks.swift` in this folder. Each check is
+With no check files, runs every `*Checks.swift` and `AppLaunchChecks.py`. Each Swift check is
 compiled with `Support/*.swift`, linked against `WriterTex.debug.dylib`, and
 launched from a throwaway app bundle whose Resources point at the built app's,
 so bundled JSON and assets load. Each runs with its own temporary home folder
@@ -34,13 +34,16 @@ with (app_bundle / "Contents/Info.plist").open("rb") as info:
     app_info = plistlib.load(info)
     deployment_target = app_info["LSMinimumSystemVersion"]
 dylibs = app_bundle / "Contents/MacOS"
-checks = sys.argv[2:] or sorted(path.name for path in tests.glob("*Checks.swift"))
+checks = sys.argv[2:] or [*sorted(path.name for path in tests.glob("*Checks.swift")), "AppLaunchChecks.py"]
 
 work = pathlib.Path(tempfile.mkdtemp(prefix="writertex-checks-", dir="/tmp"))
 module_maps = list((build / "Intermediates.noindex/GeneratedModuleMaps").glob("*.modulemap"))
 
 
 def compile_and_run(check: str) -> str:
+    if check.endswith(".py"):
+        result = subprocess.run([sys.executable, str(tests / check), str(derived)], timeout=TIMEOUT)
+        return "passed" if result.returncode == 0 else f"failed (exit {result.returncode})"
     name = pathlib.Path(check).stem
     bundle = work / f"{name}.app"
     macos = bundle / "Contents/MacOS"

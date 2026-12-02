@@ -11,7 +11,7 @@ struct WritingInspectorContent: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("Writing", systemImage: "pencil.line")
                         .font(.headline)
-                    Text(file?.lastPathComponent ?? "Untitled")
+                    Text(file?.lastPathComponent ?? String(localized: "Untitled"))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                     let statistics = monitor.file == file ? monitor.statistics : nil

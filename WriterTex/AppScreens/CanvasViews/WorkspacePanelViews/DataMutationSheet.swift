@@ -43,7 +43,7 @@ struct DataMutationSheet: View {
                 List(Array((table?.columns ?? []).enumerated()), id: \.offset) { index, header in
                     NotebookVariableButton(model: model, dataset: dataset, index: index, icon: "checkmark", header: header,
                                            isPicked: kind == .recode && source == index) { pick(index, header) }
-                    .help(kind == .compute ? "Insert into the formula" : "Recode this variable")
+                    .help(kind == .compute ? String(localized: "Insert into the formula") : String(localized: "Recode this variable"))
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
@@ -62,25 +62,25 @@ struct DataMutationSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .focusEffectDisabled()
-        .paneBar(.bottom) {
-            PaneBar(edge: .bottom) {
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .glassButtonStyle()
+        .safeAreaBarOrInset(edge: .bottom) {
+            PaneBar(edge: .bottom, showsDivider: true) {
+                Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
+                    .buttonStyle(.glassButton)
                 Spacer()
-
-                Button(kind == .compute ? "Compute" : "Recode") { apply() }
-                    .glassButtonStyle(prominent: true)
+                Button(kind == .compute ? String(localized: "Compute") : String(localized: "Recode"), systemImage: "checkmark") { apply() }
+                    .buttonStyle(.glassButton)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canApply)
             }
         }
-        .paneBar(.top) {
-            PaneBar {
+        .safeAreaBarOrInset(edge: .top) {
+            PaneBar(edge: .top, showsDivider: true) {
                 Text(kind.displayName).font(.title3).bold()
                 Spacer()
                 NotebookDatasetMenu(model: model, dataset: $dataset)
             }
         }
+        .hardScrollEdge(for: .all)
         .presentationSizing(.page)
         .padding()
         .presentationBackground(AppTheme.shared.windowBackground)
@@ -139,7 +139,7 @@ struct DataMutationSheet: View {
                 }
                 .padding(.vertical, 10)
             }
-            Text(intoSame ? "Values no rule matches stay as they are." : "Values no rule matches are left blank.")
+            Text(intoSame ? String(localized: "Values no rule matches stay as they are.") : String(localized: "Values no rule matches are left blank."))
                 .font(.caption).foregroundStyle(.secondary)
             if let sample, let recode = self.recodeRules {
                 let cells = sample.rows.map { source < $0.count ? $0[source] : "" }

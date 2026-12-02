@@ -802,9 +802,10 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     /// Like tables, figures go after the current paragraph without replacing selected prose.
-    func insertFigure(image: NSImage, alt: String, url: String) {
+    @discardableResult
+    func insertFigure(image: NSImage, alt: String, url: String) -> Bool {
         guard canInsertTable, let storage = textStorage,
-              image.size.width > 0, image.size.height > 0 else { return }
+              image.size.width > 0, image.size.height > 0 else { return false }
         let text = string as NSString
         let paragraph = text.paragraphRange(for: NSRange(location: selectedRange().location, length: 0))
         let content = Self.trimmed(paragraph, in: text)
@@ -824,10 +825,11 @@ final class MarkdownRichTextView: NSTextView {
         if NSMaxRange(range) >= storage.length {
             replacement.append(NSAttributedString(string: "\n", attributes: document.style.bodyAttributes))
         }
-        guard replace(range, with: replacement) else { return }
+        guard replace(range, with: replacement) else { return false }
         setSelectedRange(NSRange(location: caret, length: 0))
         typingAttributes = document.style.bodyAttributes
         scrollRangeToVisible(selectedRange())
+        return true
     }
 
     /// Nil for an unhighlighted or mixed-color selection.

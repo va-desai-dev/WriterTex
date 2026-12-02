@@ -12,6 +12,7 @@
 		7C2B269A30A2469400F94E7A /* .gitignore in Resources */ = {isa = PBXBuildFile; fileRef = 7C2B269930A2469400F94E7A /* .gitignore */; };
 		7C8C8CC830A04D25006F0A12 /* Quartz.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8C8CC730A04D25006F0A12 /* Quartz.framework */; };
 		7C8C8CD430A04D25006F0A12 /* WriterTexPreview.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7C8C8CC530A04D25006F0A12 /* WriterTexPreview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A1D4C4000000000000000001 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 7C069D4A30BD44640082E402 /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -94,9 +95,6 @@
 				AppClasses/CiteTex/CSL/CSLStyle.swift,
 				"AppClasses/CiteTex/CSL/locales-en-US.xml",
 				AppClasses/CiteTex/CSL/PandocCitations.swift,
-				AppClasses/CiteTex/Library/BibLibrary.swift,
-				AppClasses/CiteTex/Library/BibSelectionStore.swift,
-				AppClasses/CiteTex/Library/FileWatcher.swift,
 			);
 			target = 000000000000000400000004 /* WriterTexCiteTex */;
 		};
@@ -303,6 +301,11 @@
 				Base,
 				fr,
 				de,
+				nl,
+				es,
+				sv,
+				"zh-Hans",
+				ja,
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
@@ -329,6 +332,7 @@
 		000000000000000400000007 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				A1D4C4000000000000000001 /* Localizable.xcstrings in Resources */,
 			);
 		};
 		7C8C8CC330A04D25006F0A12 /* Resources */ = {

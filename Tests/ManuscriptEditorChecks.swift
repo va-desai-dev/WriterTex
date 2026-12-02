@@ -50,21 +50,61 @@ import PDFKit
         defaults.set("#208060FF", forKey: DefaultKeys.textColor.rawValue)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
         try await Task.sleep(for: .milliseconds(150))
-        let foreground = NSColor(AppTheme.shared.foreground)
+        // The app chrome follows Appearance; the manuscript deliberately uses
+        // its paper palette and document styles, independently of that setting.
+        let foreground = ManuscriptPalette.paper(model.pageColors).bodyText
+        let appForeground = NSColor(AppTheme.shared.foreground)
+        check(appForeground.sRGBColorCode == "#208060FF" && appForeground.sRGBColorCode != foreground.sRGBColorCode,
+              "Appearance foreground changes the app chrome independently of manuscript ink")
         check(view.textColor == foreground && view.insertionPointColor == foreground,
-              "Appearance foreground reaches the mounted NSTextView and caret")
+              "Appearance changes preserve the manuscript's paper ink and caret")
         check(view.typingAttributes[.foregroundColor] as? NSColor == foreground
               && view.textStorage!.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == foreground,
-              "Native text and typing attributes receive the foreground")
+              "Native text and typing attributes retain manuscript ink after Appearance changes")
         check(view.string == "Theme" && view.selectedRange() == selectionBeforeTheme && view.undoManager?.canUndo != true
               && view.textStorage!.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == fontBeforeTheme,
-              "Theme updates preserve text, font, selection and undo")
+              "Appearance changes preserve manuscript text, font, selection and undo")
         reset(); type("## Heading"); view.insertNewline(nil); type("Body")
         check(view.typingAttributes[.foregroundColor] as? NSColor == foreground,
-              "New body paragraphs keep the chosen display foreground")
+              "New body paragraphs keep manuscript ink after Appearance changes")
         if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.textColor.rawValue) }
         else { defaults.removeObject(forKey: DefaultKeys.textColor.rawValue) }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+
+        // Document-level colors still change the native editor and persist.
+        reset(NSAttributedString(string: "Styled body and local color", attributes: view.document.style.bodyAttributes))
+        let originalStyles = model.styles
+        var coloredStyles = originalStyles
+        coloredStyles[.body].color = "#7B2640FF"
+        model.setStyles(coloredStyles, undoManager: nil, coalescing: false)
+        try await Task.sleep(for: .milliseconds(150))
+        check((view.textStorage!.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#7B2640FF"
+              && (view.typingAttributes[.foregroundColor] as? NSColor)?.sRGBColorCode == "#7B2640FF",
+              "Document body color updates mounted text and typing attributes")
+        let localColorRange = (view.string as NSString).range(of: "local color")
+        view.setSelectedRange(localColorRange)
+        view.setTextColor("#2357A0FF")
+        defaults.set("#208060FF", forKey: DefaultKeys.textColor.rawValue)
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+        try await Task.sleep(for: .milliseconds(150))
+        check((view.textStorage!.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#7B2640FF"
+              && (view.textStorage!.attribute(.foregroundColor, at: localColorRange.location, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#2357A0FF",
+              "Appearance changes preserve both document body and selected-text colors")
+        let coloredFile = ManuscriptFile(contents: model.richData)
+        coloredFile.editor = model
+        let coloredData = try coloredFile.snapshot(contentType: .writerTexManuscript)
+        model.hostDocument(coloredData, at: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        view = session.findTextView as! MarkdownRichTextView
+        check(model.styles[.body].color == "#7B2640FF"
+              && (view.textStorage!.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#7B2640FF"
+              && (view.textStorage!.attribute(.foregroundColor, at: localColorRange.location, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#2357A0FF",
+              "Reopening preserves document body and selected-text colors despite the app foreground")
+        model.setStyles(originalStyles, undoManager: nil, coalescing: false)
+        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.textColor.rawValue) }
+        else { defaults.removeObject(forKey: DefaultKeys.textColor.rawValue) }
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+        try await Task.sleep(for: .milliseconds(150))
 
         reset(); type("$$ x + y $$")
         check(view.string == "$$ x + y $$" && view.textStorage!.attribute(.markdownSpan, at: 0, effectiveRange: nil) == nil,
@@ -161,7 +201,7 @@ import PDFKit
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
         try await Task.sleep(for: .milliseconds(150))
         check(try !model.hasUnsavedChanges && Data(contentsOf: savedURL) == saved,
-              "Changing display foreground leaves the saved manuscript clean")
+              "Changing app foreground leaves the saved manuscript clean")
         model.hostDocument(saved, at: savedURL)
         try await Task.sleep(for: .milliseconds(150))
         let reopenedView = session.findTextView!
@@ -170,8 +210,8 @@ import PDFKit
             reopenedView.effectiveAppearance.performAsCurrentDrawingAppearance { resolved = (color as? NSColor)?.usingColorSpace(.sRGB) }
             return resolved
         }
-        check(shown(reopenedView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil)) == shown(NSColor(AppTheme.shared.foreground)),
-              "Reopening applies the current display foreground")
+        check(shown(reopenedView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil)) == shown(foreground),
+              "Reopening uses manuscript ink independently of the app foreground")
         if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.textColor.rawValue) }
         else { defaults.removeObject(forKey: DefaultKeys.textColor.rawValue) }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
@@ -283,6 +323,56 @@ import PDFKit
         check(fitted!.bounds == originalBounds, "Responsive layout leaves saved bounds unchanged")
         check(savedFigure.attribute(.attachment, at: 0, effectiveRange: nil) is ManuscriptFigureAttachment,
               "Reopened figures retain responsive layout")
+        let diagram = PathCanvasState()
+        check(diagram.figureImage() == nil, "Empty path canvases do not produce figures")
+        diagram.nodes = [
+            PathNode(label: "Predictor", shape: .observed, position: CGPoint(x: 150, y: 100)),
+            PathNode(label: "Outcome", shape: .latent, position: CGPoint(x: 400, y: 200))
+        ]
+        diagram.edges = [PathEdge(sourceID: diagram.nodes[0].id, targetID: diagram.nodes[1].id,
+                                 type: .regression, estimateLabel: "0.45")]
+        diagram.editingNodeID = diagram.nodes[0].id
+        diagram.selectedNodeID = diagram.nodes[1].id
+        let diagramImage = diagram.figureImage()!
+        let diagramBitmap = NSBitmapImageRep(data: diagramImage.tiffRepresentation!)!
+        check(diagramImage.size.width == 468 && abs(diagramBitmap.pixelsWide - 1950) <= 1,
+              "Path figures retain printable width and 300-dpi pixels (within raster rounding)")
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        diagram.copyFigure(to: clipboard)
+        check(clipboard.data(forType: .png).flatMap(NSImage.init(data:))?.isValid == true
+              && clipboard.data(forType: .tiff) != nil,
+              "Copy Figure still provides PNG and TIFF")
+        reset(NSAttributedString(string: "Before\nAfter", attributes: view.document.style.bodyAttributes))
+        view.setSelectedRange(NSRange(location: 2, length: 3))
+        let generalClipboardChange = NSPasteboard.general.changeCount
+        let diagramSheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+        diagramSheet.isReleasedWhenClosed = false
+        window.beginSheet(diagramSheet, completionHandler: nil)
+        check(session.insertFigure(image: diagramImage, alt: "Path model"),
+              "Generated figure inserts through the editor session while its sheet is open")
+        window.endSheet(diagramSheet)
+        diagramSheet.close()
+        check(view.string == "Before\n\u{FFFC}\nAfter", "Path figure uses the original paragraph without replacing selected prose")
+        check(NSPasteboard.general.changeCount == generalClipboardChange,
+              "Direct figure insertion leaves the clipboard unchanged")
+        let savedDiagram = try ManuscriptDocument.decode(ManuscriptDocument.encode(view.textStorage!), using: view.document)
+        let savedDiagramAttachment = savedDiagram.attribute(.attachment, at: 7, effectiveRange: nil) as? NSTextAttachment
+        check(savedDiagramAttachment?.image?.isValid == true,
+              "Generated figure reopens with embedded pixels and no source file")
+        let diagramWord = ManuscriptDOCX.render(savedDiagram, baseURL: nil, title: "Path model",
+                                               settings: ManuscriptExportSettings(), citations: nil).data
+        check(String(decoding: diagramWord, as: UTF8.self).contains("word/media/image1.png"),
+              "Generated figure is embedded in Word export")
+        view.undoManager?.undo()
+        check(view.string == "Before\nAfter", "Generated figure insertion undoes in one step")
+        view.undoManager?.redo()
+        check(view.string == "Before\n\u{FFFC}\nAfter", "Generated figure insertion redoes in one step")
+        reset(); view.setListKind(.bulleted)
+        let listBeforeFigure = view.string
+        check(!session.insertFigure(image: diagramImage, alt: "Path model") && view.string == listBeforeFigure,
+              "Generated figures respect the same insertion restrictions as imported figures")
         let empty = try ManuscriptDocument.decode(ManuscriptDocument.encode(NSAttributedString()), using: view.document)
         check(empty.length == 0, "Empty manuscripts round-trip")
         do {

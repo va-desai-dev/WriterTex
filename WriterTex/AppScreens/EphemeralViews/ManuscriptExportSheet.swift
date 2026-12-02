@@ -191,9 +191,13 @@ struct ManuscriptExportSheet: View {
                     .font(.headline)
                     .bold()
             } footer: {
-                Text(bibliography?.fileURL == nil
-                     ? "Choose the project’s .bib to format [@key] citations; until then they export as typed."
-                     : "[@key] citations are formatted from \(bibliography?.fileURL?.lastPathComponent ?? "the project’s .bib"), with the reference list at the end or under an empty References heading.")
+                Group {
+                    if let bibliographyName = bibliography?.fileURL?.lastPathComponent {
+                        Text("[@key] citations are formatted from \(bibliographyName), with the reference list at the end or under an empty References heading.")
+                    } else {
+                        Text("Choose the project’s .bib to format [@key] citations; until then they export as typed.")
+                    }
+                }
                 .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -245,7 +249,7 @@ struct ManuscriptExportSheet: View {
             PaneBar {
                 Text("Setup & Export Manuscript").font(.headline)
                 Spacer()
-                Button(role: .cancel) { dismiss() }label:{Label(exported == nil ? "Cancel" : "Done", systemImage: "xmark")}
+                Button(role: .cancel) { dismiss() }label:{Label(exported == nil ? String(localized: "Cancel") : String(localized: "Done"), systemImage: "xmark")}
                     .buttonStyle(.glassButton)
             }
         }
@@ -274,6 +278,7 @@ struct ManuscriptExportSheet: View {
             CitationStyleBrowser(library: styles, selection: $settings.citationStyle)
                 .background(AppTheme.shared.windowBackground)
                 .foregroundStyle(Color.foreground)
+                .frame(width: 560, height: 620)
         }
         .onAppear {
             // A removed style falls back to APA.
@@ -352,7 +357,7 @@ struct ManuscriptExportSheet: View {
                 if let bibliography, !bibliography.entries.isEmpty {
                     citations = ManuscriptCitationSource(style: try styles.style(settings.citationStyle),
                                                          items: bibliography.entries.map(\.citation),
-                                                         referencesTitle: settings.referencesTitle.isEmpty ? "References" : settings.referencesTitle)
+                                                         referencesTitle: settings.referencesTitle.isEmpty ? String(localized: "References") : settings.referencesTitle)
                 }
                 let result = try await model.exportManuscript(settings, as: format, into: try await outputDirectory?(), citations: citations)
                 exported = result.url
@@ -439,7 +444,7 @@ private struct SpacingRow: View {
 }
 
 private struct PointsField: View {
-    let title: String
+    let title: LocalizedStringKey
     @Binding var value: CGFloat
 
     private var points: Binding<Double> {
@@ -466,7 +471,7 @@ private struct PointsField: View {
 private struct TraitToggle: View {
     @Binding var isOn: Bool
     let symbol: String
-    let help: String
+    let help: LocalizedStringKey
 
     var body: some View {
         Toggle(isOn: $isOn) {

@@ -17,8 +17,15 @@ import Foundation
 
 @MainActor
 protocol BibSelectionStoring: AnyObject {
+    var managedLibraryID: UUID? { get }
+    func setManagedLibrary(_ id: UUID, name: String)
     func bibURL(forProject id: UUID, root: URL) -> URL?
     func setBibURL(_ url: URL?, forProject id: UUID, root: URL)
+}
+
+extension BibSelectionStoring {
+    var managedLibraryID: UUID? { nil }
+    func setManagedLibrary(_ id: UUID, name: String) {}
 }
 
 nonisolated final class BibSelectionStore: BibSelectionStoring {

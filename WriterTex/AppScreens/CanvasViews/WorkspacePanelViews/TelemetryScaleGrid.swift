@@ -169,7 +169,7 @@ private struct FastNSTableRepresentable: NSViewRepresentable {
 
             for colIdx in visibleColumnIndices {
                 let col = IndexedTableColumn(identifier: NSUserInterfaceItemIdentifier("\(colIdx)"), dataColumnIndex: colIdx)
-                col.title = colIdx < columns.count ? columns[colIdx] : "Var \(colIdx + 1)"
+                col.title = colIdx < columns.count ? columns[colIdx] : String(localized: "Column \(colIdx + 1)")
                 col.width = 110
                 col.minWidth = 50
                 col.maxWidth = 600

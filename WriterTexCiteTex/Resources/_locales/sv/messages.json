@@ -1,0 +1,35 @@
+{
+  "extension_name": {
+    "message": "WriterTexCiteTex"
+  },
+  "extension_description": {
+    "message": "Skicka referenser från vetenskapliga sidor till den aktiva .bib-filen i WriterTex."
+  },
+  "capture_button": {
+    "message": "Skicka referens till WriterTex"
+  },
+  "reading_page": {
+    "message": "Läser sidan…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex kunde inte komma åt den valda Safari-fliken. Tillåt CiteTex på webbplatsen och öppna sedan tilläggets popupfönster från verktygsfältet på artikelsidan igen."
+  },
+  "unreadable_page": {
+    "message": "CiteTex hittade fliken men kunde inte läsa sidan. Tillåt CiteTex på webbplatsen och läs in artikeln igen. Försök sedan på nytt."
+  },
+  "no_metadata": {
+    "message": "Inga referensmetadata hittades på den här sidan."
+  },
+  "fetching_csl": {
+    "message": "Hämtar CSL-JSON…"
+  },
+  "saving": {
+    "message": "Sparar…"
+  },
+  "saved": {
+    "message": "Sparat."
+  },
+  "save_failed": {
+    "message": "Kunde inte spara."
+  }
+}

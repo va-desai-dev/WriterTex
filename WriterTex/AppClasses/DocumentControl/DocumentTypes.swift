@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// The two kinds of WriterTex document, declared in Info.plist.
+/// WriterTex document types, declared in Info.plist.
 nonisolated extension UTType {
     /// One manuscript, with the link to its bibliography.
     static let writerTexManuscript = UTType(exportedAs: "VD.WriterTex.wrtx", conformingTo: .data)
@@ -130,7 +130,8 @@ nonisolated struct DocumentStyles: Codable, Hashable, Sendable {
     var isEmpty: Bool { overrides.isEmpty }
 }
 
-/// The one .bib a manuscript cites from, stored inside the manuscript.
+/// A managed bibliography identity, or a legacy external .bib bookmark,
+/// stored inside the manuscript.
 ///
 /// The bookmark is app-scoped, so on this Mac the file reopens without asking
 /// again even though the sandbox only granted it when it was chosen. Bookmarks
@@ -139,8 +140,15 @@ nonisolated struct DocumentStyles: Codable, Hashable, Sendable {
 nonisolated struct BibliographyLink: Codable, Hashable, Sendable {
     var bookmark: Data
     var path: String
+    var libraryID: UUID? = nil
 
     var fileName: String { URL(fileURLWithPath: path).lastPathComponent }
+
+    init(libraryID: UUID, name: String) {
+        self.libraryID = libraryID
+        bookmark = Data()
+        path = name
+    }
 
     /// Call while the sandbox grants `url`, such as right after an open panel.
     init(_ url: URL) throws {

@@ -69,7 +69,11 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
             content
                 .navigationSplitViewColumnWidth(min: 765, ideal: 850)
                 // Keep pane ownership without a shared AppKit customization family.
-                .toolbar { editorToolbar }
+                .toolbar {
+                    if EditorToolbar.self != CustomizableEmptyToolbarContent.self {
+                        editorToolbar
+                    }
+                }
                 .toolbarRole(.editor)
         } .inspector(isPresented: $showsInspector) {
             inspector
@@ -98,11 +102,11 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                                 showsInspector.toggle()
                             } label: {
                                 Label(
-                                    showsInspector ? "Hide inspector" : "Show inspector",
+                                    showsInspector ? String(localized: "Hide inspector") : String(localized: "Show inspector"),
                                     systemImage: "sidebar.trailing"
                                 )
                             }
-                            .help(showsInspector ? "Hide inspector" : "Show inspector")
+                            .help(showsInspector ? String(localized: "Hide inspector") : String(localized: "Show inspector"))
                         }
                     }
                 }
@@ -114,6 +118,10 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
 
 struct EmptyToolbarContent: ToolbarContent {
     var body: some ToolbarContent {}
+}
+
+struct CustomizableEmptyToolbarContent: CustomizableToolbarContent {
+    var body: some CustomizableToolbarContent {}
 }
 
 extension CanvasView where SidebarMenu == EmptyView {
@@ -136,6 +144,32 @@ extension CanvasView where SidebarMenu == EmptyView {
             sidebar: sidebar,
             inspector: inspector,
             editorToolbar: editorToolbar,
+            exportControl: exportControl,
+            inspectorMenuContent: inspectorMenuContent,
+            sidebarMenuContent: { _ in EmptyView() }
+        )
+    }
+}
+
+extension CanvasView where SidebarMenu == EmptyView, EditorToolbar == CustomizableEmptyToolbarContent {
+    /// For workspaces with no export control and single-tab panels, which get
+    /// the plain sidebar and inspector toggles.
+    init(
+        toolbarID: String,
+        showsInspector: Binding<Bool>,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder sidebar: () -> Sidebar,
+        @ViewBuilder inspector: () -> Inspector,
+        @ViewBuilder exportControl: () -> ExportControl,
+        @ViewBuilder inspectorMenuContent: () -> InspectorMenu
+    ) {
+        self.init(
+            toolbarID: toolbarID,
+            showsInspector: showsInspector,
+            content: content,
+            sidebar: sidebar,
+            inspector: inspector,
+            editorToolbar: { CustomizableEmptyToolbarContent() },
             exportControl: exportControl,
             inspectorMenuContent: inspectorMenuContent,
             sidebarMenuContent: { _ in EmptyView() }

@@ -89,7 +89,7 @@ struct NoteBookWorkspaceView: View {
                 }
             } inspectorMenuContent: {
                 Button { showsInspector.toggle() } label: {
-                    Label(showsInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+                    Label(showsInspector ? String(localized: "Hide Inspector") : String(localized: "Show Inspector"), systemImage: "sidebar.right")
                 }
             }
             .focusedSceneValue(\.notebookSession, model)
@@ -102,9 +102,15 @@ struct NoteBookWorkspaceView: View {
         }
         .sheet(item: $composing) {
             kind in
-            NotebookStepComposer(model: model, kind: kind) { step in
-                model.add(step)
-                composing = nil
+            Group {
+                if kind == .pathModel {
+                    PathModelComposer(model: model, onAdded: { showsNotebook = true })
+                } else {
+                    NotebookStepComposer(model: model, kind: kind) { step in
+                        model.add(step)
+                        composing = nil
+                    }
+                }
             }
             .background(AppTheme.shared.windowBackground)
         }
@@ -197,11 +203,11 @@ private enum DatasetDeletion: Identifiable {
 private extension View {
     func datasetDeletion(_ deletion: Binding<DatasetDeletion?>, model: NotebookModel, name: String, table: CSVTable) -> some View {
         let title = switch deletion.wrappedValue {
-        case .row(let row): "Delete row \(row + 1)?"
+        case .row(let row): String(localized: "Delete row \(row + 1)?")
         case .column(let columns):
             columns.count == 1
-                ? "Delete column \"\(table.columns[columns.first!])\"?"
-                : "Delete \(columns.count) selected columns?"
+                ? String(localized: "Delete column \"\(table.columns[columns.first!])\"?")
+                : String(localized: "Delete \(columns.count) selected columns?")
         case nil: ""
         }
 
@@ -210,7 +216,7 @@ private extension View {
             case .row(let row):
                 Button("Delete Row", role: .destructive) { model.deleteRow(row, in: name) }
             case .column(let columns):
-                Button(columns.count == 1 ? "Delete Column" : "Delete Columns", role: .destructive) {
+                Button(columns.count == 1 ? String(localized: "Delete Column") : String(localized: "Delete Columns"), role: .destructive) {
                     model.deleteColumns(columns, in: name)
                 }
             }
@@ -253,9 +259,15 @@ private struct DatasetInspector: View {
         Group {
             if let name, let table {
                 List(selection: $selectedColumnIndexes) {
-                    Section("Variables") {
-                        ForEach(Array(table.columns.enumerated()), id: \.offset) { index, header in
-                            VariableRow(model: model, dataset: name, column: index, header: header)
+                    Section {
+                        ForEach(Array(table.columns.enumerated()), id: \.offset) { index,
+                            header in
+                            VariableRow(
+                                model: model,
+                                dataset: name.removingPathExtension,
+                                column: index,
+                                header: header
+                            )
                                 .id(header)
                                 .tag(index)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false, content: {
@@ -268,39 +280,36 @@ private struct DatasetInspector: View {
                                     .font(.system(size: 14))
                                 })
                         }
+                    } header: {
+                        HStack(alignment: .center) {
+                            Text("Variables")
+                                .font(.headline)
+                                .fontWeight(.bold)
+                            Spacer()
+                            Button("Add New", systemImage: "plus") { model.insertColumn(at: table.columns.count, in: name) }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .buttonStyle(.bordered)
+                        }
                     }
-                    .scrollContentBackground(.hidden)
                 }
+                .scrollContentBackground(.hidden)
                 .safeAreaBarOrInset(edge: .top, content: {
                     VStack(spacing: 0) {
                         VStack(spacing: 6) {
-                            customLabeledContent("Dataset", value: name)
-                            customLabeledContent("Rows", value: table.rows.count.formatted())
-                            customLabeledContent("Columns", value: table.columns.count.formatted())
+                            customLabeledContent(String(localized: "Dataset"), value: name)
+                            customLabeledContent(String(localized: "Rows"), value: table.rows.count.formatted())
+                            customLabeledContent(String(localized: "Columns"), value: table.columns.count.formatted())
                         }
                         .padding(.horizontal, 10)
                         .padding(.bottom, 6)
                         Divider()
                     }
                 })
-                .safeAreaBarOrInset(edge: .bottom, content: {
-                    HStack(alignment: .center, spacing: 6) {
-                        TextField("Search Variables...", text: $filterVariables)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 10)
-                            .focusEffectDisabled()
-                            .padding(.vertical, 4)
-                            .glassOrMaterial(in: .capsule)
-                        Button("Add Column", systemImage: "plus") { model.insertColumn(at: table.columns.count, in: name) }
-                            .buttonStyle(.glassButton)
-                    }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
-                })
                 // Right-clicking inside the selection hands over the whole selection;
                 // right-clicking elsewhere hands over just that row.
                 .contextMenu(forSelectionType: Int.self) { columns in
-                    Button(columns.count > 1 ? "Delete \(columns.count) Columns" : "Delete Column", role: .destructive) {
+                    Button(columns.count > 1 ? String(localized: "Delete \(columns.count) Columns") : String(localized: "Delete Column"), role: .destructive) {
                         deletion = .column(columns)
                     }
                     // A table keeps at least one column.
@@ -344,7 +353,7 @@ private struct VariableRow: View {
             }
                 .help(model.type(of: column, in: dataset).map {
                     model.columnTypes[dataset]?[column] == nil ? String(localized: "\($0.displayName), read from the cells", comment: "%@ is the variable type.") : $0.displayName
-                } ?? "Column Options")
+                } ?? String(localized: "Column Options"))
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glassButton)
                 .popover(isPresented: $isPresented) {

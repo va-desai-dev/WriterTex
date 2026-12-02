@@ -1,0 +1,35 @@
+{
+  "extension_name": {
+    "message": "WriterTexCiteTex"
+  },
+  "extension_description": {
+    "message": "Enviar citas de páginas académicas al archivo .bib activo en WriterTex."
+  },
+  "capture_button": {
+    "message": "Enviar cita a WriterTex"
+  },
+  "reading_page": {
+    "message": "Leyendo página…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex no pudo acceder a la pestaña seleccionada de Safari. Permita CiteTex en este sitio web y vuelva a abrir su ventana desde la barra de herramientas en la página del artículo."
+  },
+  "unreadable_page": {
+    "message": "CiteTex encontró la pestaña, pero no pudo leer la página. Permita CiteTex en este sitio web, recargue el artículo y vuelva a intentarlo."
+  },
+  "no_metadata": {
+    "message": "No se encontraron metadatos bibliográficos en esta página."
+  },
+  "fetching_csl": {
+    "message": "Obteniendo CSL-JSON…"
+  },
+  "saving": {
+    "message": "Guardando…"
+  },
+  "saved": {
+    "message": "Guardado."
+  },
+  "save_failed": {
+    "message": "No se pudo guardar."
+  }
+}

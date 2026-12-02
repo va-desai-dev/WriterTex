@@ -12,6 +12,12 @@ enum IDESettingsTab: String, CaseIterable, Identifiable {
 
     var id: String { self.rawValue }
 
+    var title: LocalizedStringKey {
+        switch self {
+        case .themes: "Theme"
+        }
+    }
+
     var iconName: String {
         switch self {
         case .themes: return "paintpalette.fill"
@@ -30,7 +36,7 @@ struct IDESettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(IDESettingsTab.allCases, id: \.self, selection: $selectedTab) { tab in
-                Label(tab.rawValue, systemImage: tab.iconName)
+                Label(tab.title, systemImage: tab.iconName)
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 300)

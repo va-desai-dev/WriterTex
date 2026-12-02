@@ -237,6 +237,7 @@ struct TextZoomer: View {
 struct RTFToolbar: CustomizableToolbarContent {
     let session: EditorSession
     private let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen, medium: .editor)
+    @Binding var showsPathMaker: Bool
 
     private func blockQuoteBarImage() -> NSImage {
         let size = NSSize(width: 6, height: 14)
@@ -451,6 +452,14 @@ struct RTFToolbar: CustomizableToolbarContent {
                 .disabled(!session.canInsertTable)
                 .help("Insert Figure")
             }
+            ToolbarItem(id: "make-path") {
+                Button {
+                    showsPathMaker = true
+                } label: {
+                    Label("Draw Path Figure", systemImage: "point.3.filled.connected.trianglepath.dotted")
+                }
+                .disabled(!session.canInsertTable)
+            }
         }
     }
 
@@ -474,7 +483,7 @@ struct EditorDocumentTitle: View {
     let model: FileBrowserModel
 
     var body: some View {
-        Text(model.selectedFile?.deletingPathExtension().lastPathComponent ?? "Untitled")
+        Text(model.selectedFile?.deletingPathExtension().lastPathComponent ?? String(localized: "Untitled"))
             .lineLimit(1)
         if let saveError = model.saveError {
             Text(saveError)

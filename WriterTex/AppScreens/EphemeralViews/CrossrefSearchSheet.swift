@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CrossrefSearchTab: View {
     @State private var model = CrossrefSearchModel()
-    var citationDestination: URL?
+    var citationLibrary: BibLibrary? = nil
 
     @State private var showFilterPopover = false
     @State private var showSortPopover = false
@@ -13,7 +13,7 @@ struct CrossrefSearchTab: View {
 
     var body: some View {
         List(model.results) { source in
-            CrossrefResultRow(source: source, model: model, citationDestination: citationDestination)
+            CrossrefResultRow(source: source, model: model, citationLibrary: citationLibrary)
         }
         .overlay(alignment: .top) { messageBanner }
         .tableStyle(.inset)
@@ -153,7 +153,7 @@ struct CrossrefSearchTab: View {
 private struct CrossrefResultRow: View {
     let source: AcademicSource
     let model: CrossrefSearchModel
-    let citationDestination: URL?
+    let citationLibrary: BibLibrary?
     @Environment(\.openURL) private var gotoLink
 
     var body: some View {
@@ -176,17 +176,23 @@ private struct CrossrefResultRow: View {
                     .buttonStyle(.link)
                 }
                 Spacer()
-                if let citationDestination {
-                    Button("Add to Library", systemImage: "plus") {
-                        model.add(source, to: citationDestination)
-                    }
-                    .buttonStyle(.glassButton)
-                }
+                if let citationLibrary { CrossrefLibraryButton(library: citationLibrary, source: source) }
                 Button("Copy BibTeX", systemImage: "document.on.document") { model.copy(source) }
                     .buttonStyle(.glassButton)
             }
             .font(.caption)
         }
         .padding(.vertical, 6)
+    }
+}
+
+private struct CrossrefLibraryButton: View {
+    @ObservedObject var library: BibLibrary
+    let source: AcademicSource
+
+    var body: some View {
+        Button("Add to Library", systemImage: "plus") { library.append([source.citation]) }
+            .buttonStyle(.glassButton)
+            .disabled(!library.hasBibliography)
     }
 }

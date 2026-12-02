@@ -67,7 +67,7 @@ struct StylingInspector: View {
         }
     }
     @ViewBuilder
-    private func colorPicker(_ label: String, selection: Binding<Color>, supportsOpacity: Bool) -> some View {
+    private func colorPicker(_ label: LocalizedStringKey, selection: Binding<Color>, supportsOpacity: Bool) -> some View {
         HStack {
             Text(label)
                 .font(.headline)
@@ -155,7 +155,7 @@ struct SelectionColorPicker: View {
                     .font(.headline)
                     .fontWeight(.semibold)
                 Spacer()
-                TextColorPicker(selectedColor: selection)
+                TextColorPicker(selectedColor: selection, labelStyle: .capsule)
                     .labelsHidden()
                     .help("Font Color")
             }
@@ -625,8 +625,8 @@ struct ParagraphTypeStyles: View {
         } label: {
             HStack {
                 // A `*` marks a selection that overrides its style.
-                Text((session.isCodeBlock ? "Code Block" : session.isBlockQuote ? "Block Quote" : session.selectedListKind?.title
-                     ?? session.selectedHeadingLevel.map { $0 == 0 ? "Body" : "Heading \($0)" } ?? "Mixed")
+                Text((session.isCodeBlock ? String(localized: "Code Block") : session.isBlockQuote ? String(localized: "Block Quote") : session.selectedListKind?.title
+                     ?? session.selectedHeadingLevel.map { $0 == 0 ? String(localized: "Body") : String(localized: "Heading \($0)") } ?? String(localized: "Mixed"))
                      + (session.selectionModifiesStyle ? "*" : ""))
                 .foregroundStyle(Color(style.theme.bodyText))
                 .font(Font(stylePickerFont))

@@ -163,10 +163,10 @@ struct EditorThemePreset: Identifiable {
 
     /// "tokyoNightInspired" → "Tokyo Night".
     var label: String {
-        if isDefault { return "WriterTex Dark" }
-        if id == "azuredark" { return "Azure Dark" }
-        if id == "azurelight" { return "Azure Light" }
-        if id == "light" { return "WriterTex Light" }
+        if isDefault { return String(localized: "WriterTex Dark") }
+        if id == "azuredark" { return String(localized: "Azure Dark") }
+        if id == "azurelight" { return String(localized: "Azure Light") }
+        if id == "light" { return String(localized: "WriterTex Light") }
         return id
     }
 

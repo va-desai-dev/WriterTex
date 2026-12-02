@@ -11,11 +11,15 @@ import AppKit
 import Observation
 
 
-
-
 struct TextColorPicker: View {
     @Binding var selectedColor: NSColor
     var supportsClear: Bool = false
+    let labelStyle: LabelShape
+
+    enum LabelShape: String, CaseIterable, Identifiable, Sendable {
+        case circle, capsule, char
+        var id: String { self.rawValue }
+    }
 
     @State private var isPopoverPresented = false
     @State private var panelCoordinator = ColorPanelCoordinator()
@@ -89,8 +93,66 @@ struct TextColorPicker: View {
         ]
     ]
 
-
     var body: some View {
+        switch labelStyle {
+            case .circle: circularCompact
+            case .capsule: inlineCapsule
+            case .char: charText
+        }
+    }
+
+    var charText: some View {
+        // 1. Left Side: Active Swatch + Dropdown Chevron
+        Button {
+            isPopoverPresented.toggle()
+        } label: {
+            Image(systemName: "character.circle")
+                .symbolRenderingMode(.multicolor)
+                .tint(Color(nsColor: selectedColor))
+                .frame(width: 22, height: 22)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
+            swatchPopoverContent
+        }
+    }
+
+    var circularCompact: some View {
+        Button {
+            isPopoverPresented.toggle()
+        } label: {
+            if supportsClear, selectedColor == .clear {
+                ZStack {
+                    Circle()
+                        .fill(Color.white)
+                    Rectangle()
+                        .fill(Color.red)
+                        .frame(width: 18, height: 1.5)
+                        .rotationEffect(.degrees(-45))
+                }
+                .frame(width: 18, height: 18)
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            selectedColor.alphaComponent < 0.05 ? Color.accentColor : Color.primary.opacity(0.25),
+                            lineWidth: selectedColor.alphaComponent < 0.05 ? 2 : 1
+                        )
+                )
+            } else {
+                Circle()
+                    .fill(Color(nsColor: selectedColor))
+                    .frame(width: 18, height: 18)
+            }
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
+            swatchPopoverContent
+        }
+    }
+
+
+    var inlineCapsule: some View {
         HStack(spacing: 6) {
             // 1. Left Side: Active Swatch + Dropdown Chevron
             Button {
@@ -178,36 +240,54 @@ struct TextColorPicker: View {
                     }
                 }
             }
+            if supportsClear {
+                swatchCell(.clear)
+            }
         }
         .padding(10)
     }
 
     private func swatchCell(_ nsColor: NSColor) -> some View {
-        let isSelected = colorsMatch(selectedColor, nsColor)
-
+        let isClearSwatch = nsColor.alphaComponent < 0.05
+        let isSelected = isClearSwatch
+            ? selectedColor.alphaComponent < 0.05
+            : (selectedColor.alphaComponent >= 0.05 && selectedColor.sRGBColorCode == nsColor.sRGBColorCode)
         return Button {
             selectedColor = nsColor
             isPopoverPresented = false
         } label: {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(Color(nsColor: nsColor))
-                .frame(width: 36, height: 18)
-                .overlay(
+            ZStack {
+                if isClearSwatch {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .stroke(.primary.opacity(0.18), lineWidth: 0.5)
-                )
-                .overlay(
-                    Group {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .stroke(Color.accentColor, lineWidth: 2)
-                                .padding(-2)
-                        }
+                        .fill(Color.white)
+                    Rectangle()
+                        .fill(Color.red)
+                        .frame(width: 34, height: 1.5)
+                        .rotationEffect(.degrees(-26))
+                } else {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color(nsColor: nsColor))
+                }
+            }
+            .frame(width: 36, height: 18)
+            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .stroke(.primary.opacity(0.18), lineWidth: 0.5)
+            )
+            .overlay(
+                Group {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .stroke(Color.accentColor, lineWidth: 2)
+                            .padding(-2)
                     }
-                )
+                }
+            )
         }
         .buttonStyle(.plain)
     }
+
 
     private func colorsMatch(_ c1: NSColor, _ c2: NSColor) -> Bool {
         guard let s1 = c1.usingColorSpace(.sRGB),

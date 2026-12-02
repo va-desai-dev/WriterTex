@@ -6,6 +6,21 @@
 import Foundation
 import SwiftUI
 
+nonisolated struct NumericalLocalizations {
+    static var ninetyFivePercent: String {
+        0.95.formatted(.percent)
+    }
+}
+
+/// SwiftUI installs its document controller during will-finish-launching.
+/// Accessing NSDocumentController.shared before then creates an incompatible
+/// controller and crashes DocumentGroup setup.
+final class WriterTexAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppModes.removeLegacyWorkspaceRecents()
+    }
+}
+
 /// The factory values for every user setting backed by a `DefaultKey`.
 ///
 /// The typed `@AppStorage(.key)` initializers read their default from the

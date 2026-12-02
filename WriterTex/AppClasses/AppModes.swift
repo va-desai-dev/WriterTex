@@ -1,8 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The two kinds of WriterTex window, each its own document type: a writer
-/// never sees the statistics, an analyst never sees the typesetting.
+/// Independent document workspaces for writing and analysis.
 enum AppModes: String, CaseIterable, Hashable, Sendable, Identifiable {
     case files = "Manuscript"
     case notebook = "Analysis Notebook"
@@ -15,6 +14,16 @@ enum AppModes: String, CaseIterable, Hashable, Sendable, Identifiable {
     }
 
     var id: String { rawValue }
+
+    /// Remove only the retired document type, preserving other recent items and order.
+    @MainActor static func removeLegacyWorkspaceRecents() {
+        let controller = NSDocumentController.shared
+        let recent = controller.recentDocumentURLs
+        let retained = recent.filter { $0.pathExtension.lowercased() != "bibworkspace" }
+        guard retained.count != recent.count else { return }
+        controller.clearRecentDocuments(nil)
+        for url in retained.reversed() { controller.noteNewRecentDocumentURL(url) }
+    }
 
     var contentType: UTType {
         switch self {
@@ -68,6 +77,20 @@ enum AppModes: String, CaseIterable, Hashable, Sendable, Identifiable {
         switch self {
             case .files: action { ManuscriptFile() }
             case .notebook: action { NotebookFile() }
+        }
+    }
+
+    var emptyTitle: LocalizedStringKey {
+        switch self {
+        case .files: "No Recent Manuscripts"
+        case .notebook: "No Recent Notebooks"
+        }
+    }
+
+    var description: LocalizedStringKey {
+        switch self {
+        case .files: "A manuscript is one .wrtx file that cites a bibliography from Research Library."
+        case .notebook: "A notebook is one .wrstatx file that carries its own CSV datasets."
         }
     }
 }
