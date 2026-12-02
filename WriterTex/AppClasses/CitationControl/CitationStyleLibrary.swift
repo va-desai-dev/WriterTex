@@ -24,6 +24,17 @@ final class CitationStyleLibrary {
     }
 
     private(set) var styles: [Style] = []
+    /// The style citations are formatted with app-wide, as the Citations menu
+    /// shows it. Kept in the saved export settings, so the export sheet and
+    /// the menu always agree.
+    var selectedID: String = ManuscriptExportSettings.saved.citationStyle {
+        didSet {
+            var settings = ManuscriptExportSettings.saved
+            guard settings.citationStyle != selectedID else { return }
+            settings.citationStyle = selectedID
+            settings.save()
+        }
+    }
     /// Every style in the repository, once fetched.
     private(set) var catalog: [CatalogEntry]?
 
@@ -42,6 +53,14 @@ final class CitationStyleLibrary {
         self.session = session
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         reload()
+        // The export sheet saves its own copy of the settings; follow it.
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UserDefaults.didChangeNotification) {
+                guard let self else { return }
+                let saved = ManuscriptExportSettings.saved.citationStyle
+                if saved != selectedID { selectedID = saved }
+            }
+        }
     }
 
     func reload() {

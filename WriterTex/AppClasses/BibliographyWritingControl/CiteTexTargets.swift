@@ -5,6 +5,14 @@ extension CiteTexInbox {
     /// land here. Keep this line, the extension's copy, and both entitlements
     /// files identical.
     static let writerTexAppGroup = "URGQW7YQ67.group.VD.WriterTex"
+
+    /// The check runner's isolated home must also isolate Safari captures.
+    static var writerTex: CiteTexInbox? {
+        if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] {
+            return CiteTexInbox(directory: URL(fileURLWithPath: home).appendingPathComponent("CiteTexInbox"))
+        }
+        return CiteTexInbox(appGroup: writerTexAppGroup)
+    }
 }
 
 /// Every open project's bibliography, and which one Safari captures land in.
@@ -18,7 +26,7 @@ final class CiteTexTargets {
     static let shared = CiteTexTargets()
 
     struct Target: Identifiable {
-        let id = UUID()
+        let id: UUID
         var projectName: String
         weak var library: BibLibrary?
     }
@@ -30,6 +38,9 @@ final class CiteTexTargets {
         didSet {
             guard activeID != oldValue else { return }
             targets.first { $0.id == activeID }?.library?.becomeCaptureTarget()
+            if let id = targets.first(where: { $0.id == activeID })?.library?.managedID {
+                UserDefaults.standard.set(id.uuidString, forKey: "WriterTex.captureLibrary")
+            }
         }
     }
 
@@ -38,14 +49,18 @@ final class CiteTexTargets {
     /// Lists a project's library. The first one listed receives captures
     /// until the user picks another.
     @discardableResult
-    func register(_ library: BibLibrary, projectName: String) -> UUID {
+    func register(_ library: BibLibrary, projectName: String, id: UUID = UUID(), activate: Bool = true) -> UUID {
         targets.removeAll { $0.library == nil }
-        let target = Target(projectName: projectName, library: library)
+        let target = Target(id: id, projectName: projectName, library: library)
         targets.append(target)
-        if activeID == nil || !targets.contains(where: { $0.id == activeID }) {
-            activeID = target.id
-        }
+        if activate { restorePreferredTarget() }
         return target.id
+    }
+
+    func restorePreferredTarget() {
+        guard activeID == nil || !targets.contains(where: { $0.id == activeID }) else { return }
+        let preferred = UserDefaults.standard.string(forKey: "WriterTex.captureLibrary").flatMap(UUID.init(uuidString:))
+        activeID = targets.first(where: { $0.id == preferred })?.id ?? targets.first?.id
     }
 
     /// A manuscript saved under a new name keeps its place in the menu.
@@ -87,6 +102,10 @@ private struct CiteTexTargetLabel: View {
     @ObservedObject var library: BibLibrary
 
     var body: some View {
-        Text("\(projectName) — \(library.fileURL?.lastPathComponent ?? "no .bib chosen")")
+        if let displayName = library.displayName {
+            Text("\(projectName) — \(displayName)")
+        } else {
+            Text("\(projectName) — no bibliography chosen")
+        }
     }
 }

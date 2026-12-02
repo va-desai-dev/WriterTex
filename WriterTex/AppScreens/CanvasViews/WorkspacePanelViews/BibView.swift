@@ -16,7 +16,10 @@ struct BibliographyCanvas: View {
 
     /// Non-nil while the edit sheet is up; `.sheet(item:)` keys it to the entry.
     @State private var editingRow: BibliographyBrowserModel.Row?
+    @State private var removingRow: BibliographyBrowserModel.Row?
     @State private var citationSearch = ""
+    @State private var showsInspector = true
+    let styleID: String
 
 
 
@@ -26,11 +29,38 @@ struct BibliographyCanvas: View {
             editingRow = selectedRow // Opens sheet exclusively on double-click
         }
         onDelete: { row in
-            print("Deleting \(row)")
+            removingRow = row
+        }
+        onCopyCiteKey: { row in
+            let ids = browser.selection.contains(row.id) ? browser.selection : [row.id]
+            browser.copy(ids: ids, in: library)
+        } onCopyFormattedCitation: { row in
+            let ids = browser.selection.contains(row.id) ? browser.selection : [row.id]
+            browser.copyFormattedCitation(ids: ids, in: library)
         }
         .ignoresSafeArea(edges: .top)
         .onReceive(library.$document) { browser.load($0) }
-        .searchable(text: $browser.search, placement: .toolbar)
+        .confirmationDialog("Delete this citation?", isPresented: Binding(
+            get: { removingRow != nil }, set: { if !$0 { removingRow = nil } }
+        )) {
+            Button("Delete Citation", role: .destructive) {
+                if let row = removingRow { library.delete(ids: [row.id]) }
+                removingRow = nil
+            }
+            Button("Cancel", role: .cancel) { removingRow = nil }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let message = library.lastMessage {
+                HStack {
+                    Text(message).font(.callout)
+                    Spacer()
+                    Button("Dismiss", systemImage: "xmark") { library.lastMessage = nil }
+                        .labelStyle(.iconOnly)
+                }
+                .padding(8)
+                .background(AppTheme.shared.paneBackground)
+            }
+        }
         .sheet(item: $editingRow) { row in
             if let entry = library.entries.first(where: { $0.id == row.id }) {
                 ReferenceAuthoringSheet(entry: entry, library: library)
@@ -38,14 +68,7 @@ struct BibliographyCanvas: View {
                     .presentationSizing(.form)
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Add Citation", systemImage: "plus") {
-                }
-            }
-        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .containerBackground(AppTheme.shared.paneBackground, for: .window)
     }
 }
 
@@ -111,17 +134,26 @@ struct ReferenceDetailSheet: View {
         .scrollContentBackground(.hidden)
         .toolbarBackground(AppTheme.shared.paneBackground, for: .windowToolbar)
         .toolbarBackgroundVisibility(.hidden)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    library.replace(id: entryID, original: original,
-                                    with: BibDocument.source(type: type, key: key,
-                                                             fields: fields.map { ($0.name, $0.value) }))
+        .safeAreaBarOrInset(edge: .top) {
+            PaneBar(edge: .top, showsDivider: false) {
+                Button("Cancel", systemImage: "xmark") { dismiss() }
+                    .buttonStyle(.glassButton)
+                Spacer()
+                Button("Save", systemImage: "checkmark") {
+                    library.replace(
+                        id: entryID,
+                        original: original,
+                        with: BibDocument.source(
+                            type: type,
+                            key: key,
+                            fields: fields.map {
+                                ($0.name, $0.value)
+                            }
+                        )
+                    )
                     dismiss()
                 }
+                .buttonStyle(.glassButton)
                 .disabled(!canSave)
             }
         }
@@ -217,21 +249,31 @@ struct ReferenceAuthoringSheet: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .toolbarBackground(AppTheme.shared.paneBackground, for: .windowToolbar)
         .toolbarBackgroundVisibility(.hidden)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    library.replace(id: entryID, original: original,
-                                    with: BibDocument.source(type: type, key: key, fields: savedFields))
+        .safeAreaBarOrInset(edge: .top) {
+            PaneBar(edge: .top, showsDivider: false) {
+                Button("Cancel", systemImage: "xmark") { dismiss() }
+                    .buttonStyle(.glassButton)
+                Spacer()
+                Button("Save", systemImage: "checkmark") {
+                    library.replace(
+                        id: entryID,
+                        original: original,
+                        with: BibDocument.source(
+                            type: type,
+                            key: key,
+                            fields: savedFields
+                        )
+                    )
                     dismiss()
                 }
+                .buttonStyle(.glassButton)
                 .disabled(!canSave)
             }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
         }
+        .hardScrollEdge(for: .all)
         .frame(minWidth: 520, minHeight: 640)
     }
 
@@ -354,9 +396,18 @@ struct BibliographyTable: NSViewRepresentable {
 
     let onDelete: (Row) -> Void
 
+    let onCopyCiteKey: (Row) -> Void
+    let onCopyFormattedCitation: (Row) -> Void
+
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onSort: onSort, onSelect: onSelect, onDelete: onDelete)
+        Coordinator(
+            onSort: onSort,
+            onSelect: onSelect,
+            onDelete: onDelete,
+            onCopyCiteKey: onCopyCiteKey,
+            onCopyFormattedCitation: onCopyFormattedCitation
+        )
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -446,16 +497,22 @@ struct BibliographyTable: NSViewRepresentable {
         var onSort: (Column, Bool) -> Void
         let onSelect: (BibliographyBrowserModel.Row?) -> Void
         let onDelete: (BibliographyBrowserModel.Row) -> Void
+        let onCopyCiteKey: (BibliographyBrowserModel.Row) -> Void
+        let onCopyFormattedCitation: (BibliographyBrowserModel.Row) -> Void
         weak var tableView: NSTableView?
         private static let cellID = NSUserInterfaceItemIdentifier("BibliographyCell")
 
 
         init(onSort: @escaping (BibliographyBrowserModel.Column, Bool) -> Void,
              onSelect: @escaping (BibliographyBrowserModel.Row?) -> Void,
-             onDelete: @escaping (BibliographyBrowserModel.Row) -> Void) {
+             onDelete: @escaping (BibliographyBrowserModel.Row) -> Void,
+             onCopyCiteKey: @escaping (BibliographyBrowserModel.Row) -> Void,
+             onCopyFormattedCitation: @escaping (BibliographyBrowserModel.Row) -> Void) {
                  self.onSort = onSort
                  self.onSelect = onSelect
                  self.onDelete = onDelete
+                 self.onCopyCiteKey = onCopyCiteKey
+                 self.onCopyFormattedCitation = onCopyFormattedCitation
                  super.init()
              }
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -523,11 +580,30 @@ struct BibliographyTable: NSViewRepresentable {
                 edit.representedObject = row
                 menu.addItem(edit)
                 menu.addItem(.separator())
+
                 let delete = NSMenuItem(title: String(localized: "Delete Citation"),
                                         action: #selector(deleteClickedRow(_:)), keyEquivalent: "")
                 delete.target = self
                 delete.representedObject = row
                 menu.addItem(delete)
+
+                let copyCiteKey = NSMenuItem(
+                    title: String(localized: "Copy Citation Key"),
+                    action: #selector(copyCitationKey(_:)),
+                    keyEquivalent: ""
+                )
+                copyCiteKey.target = self
+                copyCiteKey.representedObject = row
+                menu.addItem(copyCiteKey)
+
+                let copyFormatted = NSMenuItem(
+                    title: String(localized: "Copy Formatted Citation"),
+                    action: #selector(copyFormattedCitation(_:)),
+                    keyEquivalent: ""
+                )
+                copyFormatted.target = self
+                copyFormatted.representedObject = row
+                menu.addItem(copyFormatted)
             }
         }
 
@@ -565,6 +641,18 @@ struct BibliographyTable: NSViewRepresentable {
             guard let descriptor = tableView.sortDescriptors.first,
                   let column = descriptor.key.flatMap(Int.init).flatMap(Column.init) else { return }
             onSort(column, descriptor.ascending)
+        }
+
+        @objc private func copyCitationKey(_ sender: NSMenuItem) {
+            guard let row = sender.representedObject as? Int,
+                  row >= 0, row < rows.count else { return }
+            onCopyCiteKey(rows[row])
+        }
+
+        @objc private func copyFormattedCitation(_ sender: NSMenuItem) {
+            guard let row = sender.representedObject as? Int,
+                  row >= 0, row < rows.count else { return }
+            onCopyFormattedCitation(rows[row])
         }
     }
 }

@@ -197,6 +197,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         textView.onInsertCitation = { [weak coordinator = context.coordinator] in coordinator?.showInsertionPanel() }
         textView.onStylesChange = { [weak coordinator = context.coordinator] in coordinator?.saveStyles($0) }
         session.onJumpToLocation = { [weak coordinator = context.coordinator] in coordinator?.jump(to: $0) }
+        context.coordinator.claimCommentPopover(session)
         textView.usesRuler = false
         textView.isRulerVisible = true
         textView.delegate = context.coordinator
@@ -208,6 +209,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         DispatchQueue.main.async {
             textView.setTextZoom(session.textZoom)
             finder.attach(to: textView, session: session)
+            textView.isTrackingChanges = session.isTrackingChanges
             context.coordinator.updateFormattingState()
             if editorIsFocused { textView.window?.makeFirstResponder(textView) }
         }
@@ -226,6 +228,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         if context.coordinator.textView?.updateStyles(styles) == true { context.coordinator.updateFormattingState() }
         // Re-claims the session if another editor took it over.
         session.onJumpToLocation = { [weak coordinator = context.coordinator] in coordinator?.jump(to: $0) }
+        context.coordinator.claimCommentPopover(session)
         if richData != context.coordinator.richData || model.hostRevision != context.coordinator.hostRevision {
             context.coordinator.load(richData)
         }
@@ -233,6 +236,9 @@ struct RichMarkdownEditor: NSViewRepresentable {
         // A re-hosted document detaches the editor until it loads the new one.
         model.attachPendingMarkdown(context.coordinator)
         context.coordinator.textView?.setTextZoom(session.textZoom)
+        if let textView = context.coordinator.textView, textView.isTrackingChanges != session.isTrackingChanges {
+            textView.isTrackingChanges = session.isTrackingChanges
+        }
     }
 
 
@@ -339,8 +345,16 @@ struct RichMarkdownEditor: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
-            guard let storage = view.textStorage,
-                  let range = ManuscriptCitations.linkRange(in: storage, at: charIndex) else { return menu }
+            guard let storage = view.textStorage else { return menu }
+            guard let range = ManuscriptCitations.linkRange(in: storage, at: charIndex) else {
+                if view.selectedRange().length > 0 {
+                    let item = NSMenuItem(title: String(localized: "Add Comment"), action: #selector(addCommentFromMenu(_:)), keyEquivalent: "")
+                    item.target = self
+                    menu.insertItem(item, at: 0)
+                }
+                return menu
+            }
+
             let select = NSMenuItem(title: String(localized: "Select Citation"), action: #selector(selectCitation(_:)), keyEquivalent: "")
             select.target = self
             select.representedObject = NSValue(range: range)
@@ -456,7 +470,49 @@ struct RichMarkdownEditor: NSViewRepresentable {
             NSPasteboard.general.setString(text, forType: .string)
         }
 
+        @objc private func addCommentFromMenu(_ sender: Any?) {
+            parent.session.addCommentAtSelection()
+        }
+
+        private var commentPopover: NSPopover?
+
+        /// The session presents comments in this editor's text.
+        func claimCommentPopover(_ session: EditorSession) {
+            session.onPresentCommentPopover = { [weak self] id, range in
+                guard let self, let textView else { return }
+                showCommentPopover(for: id, at: range, in: textView)
+            }
+            session.onDismissCommentPopover = { [weak self] in self?.commentPopover?.close() }
+            textView?.onCommentMarkerClicked = { [weak session] ids, range in session?.showComments(ids, at: range) }
+            textView?.updateCommentThreads(session.comments)
+        }
+
+        func showCommentPopover(for commentID: String, at range: NSRange, in textView: NSTextView) {
+            commentPopover?.close()
+            guard let layoutManager = textView.layoutManager,
+                  let container = textView.textContainer,
+                  let storage = textView.textStorage, NSMaxRange(range) <= storage.length else { return }
+
+            // A margin bubble opens its comments beside the page, as Word's margin does;
+            // anything else opens them under the commented text.
+            let bubble = (textView as? MarkdownRichTextView)?.commentPopoverAnchor
+            (textView as? MarkdownRichTextView)?.commentPopoverAnchor = nil
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let anchor = bubble ?? layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
+                .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+
+            let host = NSHostingController(rootView: CommentPopover(session: parent.session))
+            host.sizingOptions = .preferredContentSize
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.contentViewController = host
+            popover.show(relativeTo: anchor, of: textView, preferredEdge: bubble == nil ? .maxY : .maxX)
+            commentPopover = popover
+        }
+
+
         func textDidChange(_ notification: Notification) {
+            guard let textView, !textView.hasMarkedText() else { return }
             if !isEdited {
                 isEdited = true
                 parent.model.markPendingMarkdownEdited()
@@ -481,10 +537,23 @@ struct RichMarkdownEditor: NSViewRepresentable {
 
         var readableText: String {
             // Rich text separates paragraphs with one newline; counting expects a blank line.
-            (textView?.string ?? "").replacingOccurrences(of: "\n", with: "\n\n")
+            // Text marked deleted is still shown but no longer counts.
+            textView?.textStorage.map(TrackedChanges.acceptedString)?.replacingOccurrences(of: "\n", with: "\n\n") ?? ""
         }
 
-        func textViewDidChangeSelection(_ notification: Notification) { updateFormattingState() }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            updateFormattingState()
+            // Only a click opens a comment: arrowing or typing through commented
+            // text mustn't pop it up, or move focus into its fields.
+            guard let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
+                  let textView = notification.object as? MarkdownRichTextView,
+                  textView.selectedRange().length == 0 else { return }
+            let location = textView.selectedRange().location
+            let ids = textView.commentIDs(at: location)
+            guard !ids.isEmpty, Set(ids) != Set(parent.session.commentStack) || commentPopover?.isShown != true,
+                  let range = textView.commentRanges(id: ids[0]).first(where: { NSLocationInRange(location, $0) }) else { return }
+            parent.session.showComments(ids, at: range)
+        }
 
         func textViewDidChangeTypingAttributes(_ notification: Notification) { updateFormattingState() }
 

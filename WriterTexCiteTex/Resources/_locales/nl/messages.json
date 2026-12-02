@@ -1,0 +1,35 @@
+{
+  "extension_name": {
+    "message": "WriterTexCiteTex"
+  },
+  "extension_description": {
+    "message": "Citaten van wetenschappelijke pagina’s naar het actieve .bib-bestand in WriterTex sturen."
+  },
+  "capture_button": {
+    "message": "Citaat naar WriterTex sturen"
+  },
+  "reading_page": {
+    "message": "Pagina lezen…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex kon het geselecteerde Safari-tabblad niet openen. Sta CiteTex toe op deze website en open het pop-upvenster opnieuw via de werkbalk op de artikelpagina."
+  },
+  "unreadable_page": {
+    "message": "CiteTex heeft het tabblad gevonden, maar kon de pagina niet lezen. Sta CiteTex toe op deze website, laad het artikel opnieuw en probeer het nogmaals."
+  },
+  "no_metadata": {
+    "message": "Geen bibliografische metadata gevonden op deze pagina."
+  },
+  "fetching_csl": {
+    "message": "CSL-JSON ophalen…"
+  },
+  "saving": {
+    "message": "Opslaan…"
+  },
+  "saved": {
+    "message": "Opgeslagen."
+  },
+  "save_failed": {
+    "message": "Opslaan mislukt."
+  }
+}

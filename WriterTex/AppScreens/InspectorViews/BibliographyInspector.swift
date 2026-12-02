@@ -57,7 +57,7 @@ struct BibliographyInspector: View {
             } accessory: {
                 PaneBar(edge: .top, showsDivider: false) {
                     Text(
-                        browser.selection.isEmpty ? "\(entryCount) References" : "\(browser.selection.count) Selected"
+                        browser.selection.isEmpty ? String(localized: "\(entryCount) References") : String(localized: "\(browser.selection.count) Selected")
                     )
                     Spacer(minLength: 0)
                     if let message = library.lastMessage {
@@ -70,10 +70,10 @@ struct BibliographyInspector: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
-            if library.fileURL == nil {
-                placeholder(String(localized: "Choose a Bibliography"), detail: String(localized: "Choose or create the .bib file this manuscript cites from."))
+            if !library.hasBibliography {
+                placeholder(String(localized: "Choose a Bibliography"), detail: String(localized: "Choose from Research Library or import a .bib file."))
             } else if library.document == nil {
-                placeholder(String(localized: library.lastMessage == nil ? "Loading bibliography…" : "Bibliography unavailable"),
+                placeholder(library.lastMessage == nil ? String(localized: "Loading bibliography…") : String(localized: "Bibliography unavailable"),
                             detail: "")
             } else if library.entries.isEmpty {
                 placeholder(String(localized: "No citations yet"), detail:String(localized:  "Save a citation from Safari with CiteTex, or add one in the editor."))
@@ -89,7 +89,9 @@ struct BibliographyInspector: View {
         }
         .sheet(item: $editTarget) { entry in
             if let entry = library.entries.first(where: { $0.id == entry.id }) {
-                ReferenceDetailSheet(entry: entry, library: library)
+                ReferenceAuthoringSheet(entry: entry, library: library)
+                    .presentationBackground(AppTheme.shared.paneBackground)
+                    .presentationSizing(.form)
             }
         }
         .confirmationDialog(String(localized: "Remove \(browser.pendingRemoval.count) citations?"), isPresented: Binding(
@@ -102,6 +104,7 @@ struct BibliographyInspector: View {
             Text(String(localized: "This removes the entries from the bibliography file. Citations using these keys will no longer resolve."))
         }
         .onChange(of: library.fileURL) { browser.reset() }
+        .onChange(of: library.managedID) { browser.reset() }
         .onChange(of: library.entries) {
             guard !browser.selection.isEmpty else { return }
             browser.selection.formIntersection(Set(library.entries.map(\.id)))
@@ -161,15 +164,15 @@ struct BibliographyInspector: View {
         Group {
             Menu {
                 Button("New Bibliography…", action: onCreateFile)
-                Button("Choose Existing File…", action: onChooseFile)
-                if library.fileURL != nil {
-                    Button("Reveal in Finder") { library.revealInFinder() }
-                    Button("Stop Using This File") { library.select(nil) }
+                Button("Choose from Research Library…", action: onChooseFile)
+                if library.hasBibliography {
+                    if library.fileURL != nil { Button("Reveal in Finder") { library.revealInFinder() } }
+                    Button("Stop Using This Bibliography") { library.select(nil) }
                 }
             } label: {
                 HStack {
                     Image(systemName: "books.vertical")
-                    Text(library.fileURL?.lastPathComponent ?? String(localized: "Choose Bibliography…", comment: "A button that lets the user choose a bibliography file."))
+                    Text(library.displayName ?? String(localized: "Choose Bibliography…", comment: "A button that lets the user choose a bibliography file."))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)

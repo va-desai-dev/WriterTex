@@ -34,5 +34,19 @@ struct WorkspacePane: View {
             .onChange(of: bibliography.map(ObjectIdentifier.init), initial: true) {
                 session.bibliography = bibliography
             }
+            // The manuscript saves whether it tracks changes; the toolbar toggles the session.
+            .onChange(of: model.tracksChanges, initial: true) {
+                session.isTrackingChanges = model.tracksChanges
+            }
+            .onChange(of: session.isTrackingChanges) {
+                model.setTracksChanges(session.isTrackingChanges, undoManager: undoManager)
+            }
+            // Comment threads are saved with the manuscript; the popover and sidebar edit the session's.
+            .onChange(of: model.comments, initial: true) {
+                if session.comments != model.comments { session.comments = model.comments }
+            }
+            .onChange(of: session.comments) {
+                model.setComments(session.comments, undoManager: undoManager)
+            }
     }
 }

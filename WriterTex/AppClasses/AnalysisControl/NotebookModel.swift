@@ -49,7 +49,7 @@ final class NotebookModel {
     func setMissingCodes(_ codes: [String]) {
         guard codes != self.missingCodes else { return }
         let previous = self.missingCodes
-        self.change("Change Missing Values", undo: { $0.setMissingCodes(previous) }) {
+        self.change(String(localized: "Change Missing Values"), undo: { $0.setMissingCodes(previous) }) {
             $0.notebook.missingCodes = codes
         }
     }
@@ -266,7 +266,7 @@ final class NotebookModel {
         let copy = Self.uniqueFileName(url.deletingPathExtension().lastPathComponent + " copy." + url.pathExtension,
                                        avoiding: Set(self.availableDatasets))
         let types = self.file.package.notebook.columnTypes[name].map { [copy: $0] } ?? [:]
-        self.addDatasets([copy: data], types: types, action: "Duplicate Dataset")
+        self.addDatasets([copy: data], types: types, action: String(localized: "Duplicate Dataset"))
         return copy
     }
 
@@ -275,7 +275,7 @@ final class NotebookModel {
                              types: [String: [Int: CSVArrangement.VariableFlag]] = [:],
                              action: String? = nil) {
         let names = Array(added.keys)
-        self.change(action ?? (added.count == 1 ? "Import Dataset" : "Import Datasets"), undo: { $0.removeDatasets(names) }) {
+        self.change(action ?? (added.count == 1 ? String(localized: "Import Dataset") : String(localized: "Import Datasets")), undo: { $0.removeDatasets(names) }) {
             $0.datasets.merge(added) { _, new in new }
             $0.notebook.columnTypes.merge(types) { _, new in new }
         }
@@ -293,7 +293,7 @@ final class NotebookModel {
             self.arrangements[name] = nil
             self.datasets.removeValue(forKey: name)?.onEdit = nil
         }
-        self.change(removed.count == 1 ? "Remove Dataset" : "Remove Datasets", undo: { $0.addDatasets(removed, types: types) }) {
+        self.change(removed.count == 1 ? String(localized: "Remove Dataset") : String(localized: "Remove Datasets"), undo: { $0.addDatasets(removed, types: types) }) {
             for name in names {
                 $0.datasets[name] = nil
                 $0.notebook.columnTypes[name] = nil
@@ -306,7 +306,7 @@ final class NotebookModel {
     func setColumnType(_ type: CSVArrangement.VariableFlag?, column: Int, in name: String) {
         let previous = self.file.package.notebook.columnTypes[name]?[column]
         guard type != previous, column >= 0, self.file.package.datasets[name] != nil else { return }
-        self.change("Change Variable Type", undo: { $0.setColumnType(previous, column: column, in: name) }) {
+        self.change(String(localized: "Change Variable Type"), undo: { $0.setColumnType(previous, column: column, in: name) }) {
             $0.notebook.columnTypes[name, default: [:]][column] = type
             if $0.notebook.columnTypes[name]?.isEmpty == true { $0.notebook.columnTypes[name] = nil }
         }
@@ -330,26 +330,26 @@ final class NotebookModel {
 
     /// A blank case at `row`, every cell empty.
     func insertRow(at row: Int, in name: String) {
-        self.reshape(name, "Add Row") { table in
+        self.reshape(name, String(localized: "Add Row")) { table in
             table.rows.insert(Array(repeating: "", count: table.columns.count), at: min(max(row, 0), table.rows.count))
             return { $0 }
         }
     }
 
     func deleteRow(_ row: Int, in name: String) {
-        self.reshape(name, "Delete Row") { table in
+        self.reshape(name, String(localized: "Delete Row")) { table in
             guard table.rows.indices.contains(row) else { return nil }
             table.rows.remove(at: row)
             return { $0 }
         }
     }
 
-    /// A blank variable at `column`, named "Untitled" or the next free number.
+    /// A blank variable at `column`, named String(localized: "Untitled") or the next free number.
     /// Steps reading the columns after it follow them to their new place.
     func insertColumn(at column: Int, in name: String) {
-        self.reshape(name, "Add Column") { table in
+        self.reshape(name, String(localized: "Add Column")) { table in
             let column = min(max(column, 0), table.columns.count)
-            table.columns.insert(Self.uniqueFileName("Untitled", avoiding: Set(table.columns)), at: column)
+            table.columns.insert(Self.uniqueFileName(String(localized: "Untitled"), avoiding: Set(table.columns)), at: column)
             for row in table.rows.indices where table.rows[row].count >= column { table.rows[row].insert("", at: column) }
             return { $0.index >= column ? ColumnReference(index: $0.index + 1, name: $0.name) : $0 }
         }
@@ -359,7 +359,7 @@ final class NotebookModel {
     /// running them names the missing variable instead of reading its neighbour.
     /// The last column stays: a CSV without a header row isn't a table.
     func deleteColumn(_ column: Int, in name: String) {
-        self.reshape(name, "Delete Column") { table in
+        self.reshape(name, String(localized: "Delete Column")) { table in
             guard table.columns.count > 1, table.columns.indices.contains(column) else { return nil }
             table.columns.remove(at: column)
             for row in table.rows.indices where table.rows[row].count > column { table.rows[row].remove(at: column) }
@@ -376,7 +376,7 @@ final class NotebookModel {
 
     /// Deletes several columns as one undoable edit, keeping at least one column.
     func deleteColumns(_ columns: Set<Int>, in name: String) {
-        self.reshape(name, columns.count == 1 ? "Delete Column" : "Delete Columns") { table in
+        self.reshape(name, columns.count == 1 ? String(localized: "Delete Column") : String(localized: "Delete Columns")) { table in
             let doomed = columns.filter { table.columns.indices.contains($0) }
             guard !doomed.isEmpty, doomed.count < table.columns.count else { return nil }
             // Highest first, so each removal leaves the remaining indexes in place.
@@ -396,7 +396,7 @@ final class NotebookModel {
 
     /// Steps reading the column take the new header, so it isn't reported as drift.
     func renameColumn(_ column: Int, to header: String, in name: String) {
-        self.reshape(name, "Rename Column") { table in
+        self.reshape(name, String(localized: "Rename Column")) { table in
             guard table.columns.indices.contains(column), table.columns[column] != header else { return nil }
             table.columns[column] = header
             return { $0.index == column ? ColumnReference(index: column, name: header) : $0 }
@@ -411,7 +411,7 @@ final class NotebookModel {
     @discardableResult
     func compute(_ formula: String, into target: String, in name: String) throws -> DataTransform.Summary {
         var summary = DataTransform.Summary()
-        try self.reshape(name, "Compute Variable") { table in
+        try self.reshape(name, String(localized: "Compute Variable")) { table in
             let result = try DataTransform.compute(formula, in: table, missingCodes: Set(self.missingCodes))
             try DataTransform.write(result.cells, into: target, in: &table)
             summary = result.summary
@@ -424,7 +424,7 @@ final class NotebookModel {
     /// and values no rule matches stay; otherwise they go blank in the column
     /// headed `target`, which is made at the end when there isn't one.
     func recode(_ column: Int, rules: [RecodeRule], into target: String?, in name: String) throws {
-        try self.reshape(name, "Recode Variable") { table in
+        try self.reshape(name, String(localized: "Recode Variable")) { table in
             guard table.columns.indices.contains(column) else { return nil }
             let cells = table.rows.map { column < $0.count ? $0[column] : "" }
             let recoded = DataTransform.recode(cells, rules: rules, missingCodes: Set(self.missingCodes), keepsUnmatched: target == nil)
@@ -464,7 +464,7 @@ final class NotebookModel {
     /// `notebook` replaces the steps and variable types along with the bytes,
     /// and `rules` the arrangement, for edits that move columns out from under them.
     private func setDataset(_ name: String, _ data: Data, table: CSVTable? = nil, notebook: AnalysisNotebookFile? = nil,
-                            rules: CSVArrangement.Rules? = nil, action: String = "Edit Dataset") {
+                            rules: CSVArrangement.Rules? = nil, action: String = String(localized: "Edit Dataset")) {
         guard let previous = self.file.package.datasets[name] else { return }
         let previousNotebook = notebook.map { _ in self.file.package.notebook }
         let previousRules = self.arrangements[name]
@@ -498,7 +498,7 @@ final class NotebookModel {
     // MARK: Steps
 
     func add(_ step: AnalysisStep) {
-        self.change("Add Step", undo: { $0.remove(step.id) }) { $0.notebook.steps.append(step) }
+        self.change(String(localized: "Add Step"), undo: { $0.remove(step.id) }) { $0.notebook.steps.append(step) }
         Task { await self.run(step) }
     }
 
@@ -508,7 +508,7 @@ final class NotebookModel {
         let step = self.steps[index]
         let output = self.file.package.outputs.firstIndex { $0.stepID == id }.map { ($0, self.file.package.outputs[$0]) }
         self.failures[id] = nil
-        self.change(output == nil ? "Remove Step" : "Remove Step and Output",
+        self.change(output == nil ? String(localized: "Remove Step") : String(localized: "Remove Step and Output"),
                     undo: { $0.insert(step, at: index, output: output) }) {
             $0.notebook.steps.remove(at: index)
             if let output { $0.outputs.remove(at: output.0) }
@@ -516,7 +516,7 @@ final class NotebookModel {
     }
 
     private func insert(_ step: AnalysisStep, at index: Int, output: (Int, AnalysisOutput)? = nil) {
-        self.change("Add Step", undo: { $0.remove(step.id) }) {
+        self.change(String(localized: "Add Step"), undo: { $0.remove(step.id) }) {
             $0.notebook.steps.insert(step, at: min(index, $0.notebook.steps.count))
             if let output { $0.outputs.insert(output.1, at: min(output.0, $0.outputs.count)) }
         }

@@ -33,6 +33,7 @@ nonisolated struct AnalysisStep: Identifiable, Hashable, Codable, Sendable {
         case .oneWayANOVA(let outcome, let factor): [outcome, factor]
         case .factorialANOVA(let outcome, let factors): [outcome] + factors
         case .linearRegression(let outcome, let predictors): [outcome] + predictors.map(\.column)
+        case .pathModel(let model): model.columns
         }
     }
 
@@ -57,6 +58,8 @@ nonisolated struct AnalysisStep: Identifiable, Hashable, Codable, Sendable {
                 predictor.column = transform(predictor.column)
                 return predictor
             })
+        case .pathModel(let model):
+            .pathModel(model.mappingColumns(transform))
         }
         return step
     }
@@ -85,6 +88,7 @@ nonisolated struct AnalysisStep: Identifiable, Hashable, Codable, Sendable {
             String(localized: "Factorial ANOVA — \(outcome.label) by \(factors.map(\.label).joined(separator: " × "))", comment: "Step title; %1$@ is the outcome, %2$@ the factors.")
         case .linearRegression(let outcome, let predictors):
             String(localized: "Linear Regression — \(outcome.label) on \(predictors.map(\.column.label).joined(separator: " + "))", comment: "Step title; %1$@ is the outcome, %2$@ the predictors.")
+        case .pathModel: String(localized: "Path Model — \(names)")
         }
     }
 }
@@ -120,6 +124,7 @@ nonisolated enum AnalysisOperation: Hashable, Codable, Sendable {
     /// each tested with Type III sums of squares. Two factors is a two-way ANOVA.
     case factorialANOVA(outcome: ColumnReference, factors: [ColumnReference])
     case linearRegression(outcome: ColumnReference, predictors: [RegressionPredictor])
+    case pathModel(ObservedPathModel)
 }
 
 /// Whether a two-group comparison assumes the groups share a variance.
@@ -271,6 +276,8 @@ nonisolated struct AnalysisResult: Hashable, Codable, Sendable {
     /// header drift, a statistic that needed more data than the column had.
     let notes: [String]
     let input: AnalysisInputSummary
+    /// Vector geometry and fitted labels, frozen with this run. Older outputs omit it.
+    var pathDiagram: PathDiagramSnapshot? = nil
 }
 
 nonisolated struct AnalysisResultTable: Identifiable, Hashable, Codable, Sendable {
@@ -330,7 +337,7 @@ nonisolated struct AnalysisInputSummary: Hashable, Codable, Sendable {
     let fingerprint: String
     let capturedAt: Date
 
-    var datasetLabel: String { self.dataset.isEmpty ? "Open Table" : self.dataset }
+    var datasetLabel: String { self.dataset.isEmpty ? String(localized: "Open Table") : self.dataset }
 }
 
 // MARK: - Output

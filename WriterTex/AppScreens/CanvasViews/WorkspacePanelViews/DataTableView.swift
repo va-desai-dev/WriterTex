@@ -15,22 +15,12 @@ struct CSVPreviewView: View {
         NativeCSVTable(dataset: dataset, session: session, revision: dataset.revision,
                        variableFilter: variableFilter.trimmingCharacters(in: .whitespaces),
                        onTypeChange: onTypeChange, onRulesChange: onRulesChange, onRename: onRename)
-        .ignoresSafeArea(.container, edges: .top)
-        .safeAreaBarOrInset(edge: .top) {
-            PaneBar(showsDivider: false) {
-                TextField("Filter \(dataset.columns.count) variables…", text: $variableFilter)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: 260)
-                    .glassOrMaterial(in: .capsule)
-                Spacer()
-                Text("\(dataset.rows.count) rows • \(dataset.columns.count) vars")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        }
+        .ignoresSafeArea(edges: .top)
+        .searchable(
+            text: $variableFilter,
+            placement: .toolbarPrincipal,
+            prompt: "Filter \(dataset.columns.count)"
+        )
     }
 }
 
@@ -92,7 +82,6 @@ struct NativeCSVTable: NSViewRepresentable {
 
 
         let scroll = CSVTableScrollView()
-        scroll.additionalSafeAreaInsets.top = 40
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true

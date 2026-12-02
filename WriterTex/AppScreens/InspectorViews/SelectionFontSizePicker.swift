@@ -15,7 +15,7 @@ struct FontSizeField: View {
         HStack(spacing: 4) {
             PagesFontSizeComboBox(
                 value: session.selectedFontSize,
-                placeholder: session.selectedFontSize == nil ? "Multiple" : "",
+                placeholder: session.selectedFontSize == nil ? String(localized: "Multiple") : "",
                 onCommit: { newValue in
                     session.setFontSize(newValue)
                 }

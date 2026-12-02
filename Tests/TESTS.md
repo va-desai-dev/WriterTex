@@ -14,6 +14,15 @@ name one or more files to run just those. Each check is compiled with
 preferences and recent documents never touch your account. Checks that
 open windows need a logged-in macOS GUI session.
 
+`AppLaunchChecks.py` also runs by default. It launches the actual app executable
+with fresh preferences, once with an empty library and once with six legacy
+copies. This exercises SwiftUI's document-controller startup, which a check
+linked to the app dylib cannot cover. It terminates only the child app it starts.
+
+```sh
+python3 Tests/run-checks.py <DerivedData> AppLaunchChecks.py
+```
+
 # Find-bar keyboard focus checks
 
 ```sh
@@ -49,6 +58,27 @@ modes/files while Find is open. Restores the shared Find pasteboard and find
 options afterward.
 
 # Bibliography inspector checks
+
+`ResearchLibraryChecks.swift` covers the one-time repair of six identical legacy
+snapshot copies, preservation of old manuscript identities, distinct content,
+repeat imports, store reopening, new intentional empty libraries, package
+validation, and the Research Library window. Run it with shared-library and
+manuscript checks:
+
+```sh
+python3 Tests/run-checks.py <DerivedData> ResearchLibraryChecks.swift SharedBibLibraryChecks.swift ManuscriptFileChecks.swift CrossrefChecks.swift
+```
+
+Manual signed-build acceptance: open Research Library, import a `.bib` twice,
+and verify it appears once. Close and reopen the window without changing the
+catalog. Select the library from two manuscripts and verify shared edits. Close
+both manuscripts, capture from Safari, and reopen one to cite the new reference.
+Confirm that New/Open/recents no longer offer standalone BibWorkspace documents.
+
+`SharedBibLibraryChecks.swift` uses temporary Library containers and a real
+CiteTex inbox to verify shared edits, stable manuscript links, source deletion,
+durable captures without a manuscript, failed writes retaining the inbox,
+queued edits during selection changes, and reopening the app store.
 
 ```sh
 python3 Tests/run-checks.py <DerivedData> BibliographyInspectorChecks.swift
@@ -199,9 +229,11 @@ local diagnostics, not rendering benchmarks or hardware-independent thresholds.
 style runs. WriterTex never writes Markdown, and `.md` files don't open. Plain clipboard text contains the visible text;
 the private rich clipboard representation preserves WriterTex styles and images.
 
-The manuscript checks also exercise live Appearance foreground changes through
-`NSTextView.textColor`, caret and typing colors, reopening with the current theme,
-and preservation of selection, fonts, Undo and the saved document's clean state.
+The manuscript checks also verify that live Appearance foreground changes
+update app chrome while manuscript text, caret and typing retain their paper
+palette. Document body and selected-text colors still update and survive
+reopening independently of the app theme. The checks preserve selection, fonts,
+Undo and the saved document's clean state across Appearance changes.
 Dollar delimiters remain ordinary text; no LaTeX-specific spans are produced.
 
 ```sh
@@ -297,3 +329,108 @@ selects the character it points at and draws the caret there. The editor uses
 native width tracking and fixed text-container insets.
 Create `/tmp/writertex-fullscreen` first
 to also check real full screen, which takes over the screen for a few seconds.
+
+# Observed scalar path models
+
+```sh
+python3 Tests/run-checks.py <DerivedData> ObservedPathModelChecks.swift AnalysisIntegrationChecks.swift PathCanvasChecks.swift
+```
+
+Checks known direct, serial, parallel, fully mediated, and cancelling effects;
+common complete cases; rejection of categorical variables, cycles, duplicate
+arrows and singular equations; saved definitions and column remapping; and
+the canvas-to-notebook run. Executes the exported R script against the same
+fixture and checks its coefficients independently. Requires `Rscript` at
+`/usr/local/bin/Rscript`. Saves a canvas preview at
+`/tmp/writertex-observed-path-canvas.png`.
+
+## Indirect and total-effect confidence intervals
+
+```sh
+python3 Tests/run-checks.py <DerivedData> PathEffectInferenceChecks.swift
+```
+
+Checks 95% delta-method intervals against analytic mediation values, including
+within-equation coefficient covariance, zero coefficients, and cancelling totals.
+Checks percentile bootstrap reproducibility, joint resampling of complete cases,
+singular-draw handling, settings validation/persistence, and unchanged direct-path
+tests and diagram labels. Independently runs exported R `lm`/`vcov` calculations
+and matches every native interval for simple, serial, and parallel mediation,
+including identical seeded bootstrap row draws. Standardized effects and CIs
+are checked for invariance to changes of units and offsets. Independent numerical
+case-weight differentiation of the complete standardized statistic validates
+the analytical influence calculation for simple, serial, and parallel models.
+R is required as above.
+
+The default is the delta method with residual-df-adjusted OLS covariance, rather
+than lavaan's ML variance scaling. Optional percentile bootstrap defaults to
+5,000 iterations and seed 12345, both overridable. Allowed iterations are
+200–100,000 and seeds are 1–2,147,483,646. Exactly the requested number of draws
+is attempted; at least 200 and 90% must fit successfully. Retained draws are
+limited to 20 million effect values across both B and β. Specific indirect
+effects include B and β intervals; a standardized decomposition table reports
+direct, combined indirect, and total β, with CIs for the latter two.
+Standardized analytical intervals use a joint empirical delta/sandwich estimate
+(`var(IF) / n`, with sample variance divisor `n - 1`), including estimated SDs
+and their covariance with coefficients across equations. They are not fixed-SD
+rescalings of the B intervals, nor lavaan ML standardized intervals.
+Bootstrap recalculates all SDs within each joint draw; zero-variance draws are
+excluded alongside singular/nonfinite fits. Percentile intervals use effect
+quantiles and do not require bootstrap SEs.
+The check also mounts both composer options at 760 points and saves previews
+to `/tmp/writertex-path-ci-delta.png` and `/tmp/writertex-path-ci-bootstrap.png`.
+
+## Diagram labels and export
+
+`PathDiagramOutputChecks.swift` checks standardized vector labels at two
+significant figures with table-matched stars (including boundary p-values),
+updates the display of saved unstandardized labels, checks diagram copying,
+and preserves curve/style and node/edge IDs through output-file
+round-trips, verifies frozen output after column remapping, and checks older
+files without layout data. It also renders the fitted diagram at
+`/tmp/writertex-fitted-path-output.png` and checks the bounds at two card sizes.
+
+```sh
+python3 Tests/run-checks.py <DerivedData> PathDiagramOutputChecks.swift
+```
+
+# Track Changes checks
+
+```sh
+python3 Tests/run-checks.py <DerivedData> ManuscriptTrackedChangesChecks.swift
+```
+
+Turns on Track Changes in a mounted Formatted editor and checks what each kind
+of edit records: typing, Backspace and Forward Delete (including over deleted
+text and emoji), typing over a selection, Cut, Replace All, input-method
+composition, and another reviewer's insertions. Checks Undo, Accept/Reject All
+and at the caret (keeping the author's own colors), that restyling keeps the
+marks drawn, that tracking off never extends a change, saving and reopening,
+the saved tracking setting, plain copies, PDF export of the accepted text, and
+Word revisions (`w:ins`/`w:del`) in .docx export.
+
+# Comment checks
+
+```sh
+python3 Tests/run-checks.py <DerivedData> ManuscriptCommentChecks.swift
+```
+
+Adds comments in a mounted Formatted editor and checks the anchor and its
+tint (including after restyling), that adding one leaves Track Changes alone,
+that typing at an anchor's edge doesn't extend it, and that threads, replies
+and anchors survive saving through `ManuscriptFile` and reopening. Each
+commented line has a bubble in the page's right margin, centered on the line;
+clicking it (through a real hit test) opens its comments, while clicks on the
+text still reach the editor. Resolving keeps the anchor and a resolved bubble
+but drops the tint, through restyling and reopening; Undo and Reopen bring the
+tint back. Deleting removes the anchor, tint and bubble, and the thread from
+the file. Copies and pasted WriterTex text leave comments behind; Word export
+writes open comments as comments.
+Overlapping comments: text holds every comment on it, overlaps are tinted
+deeper, the popover pages between them (wrapping), typing at an inner
+comment's edge stays in the outer one, resolving one keeps the other, and
+overlaps survive saving, Undo and Word export.
+Authoring identity: comments, replies and tracked changes are signed with the
+Settings name (trimmed; a blank one falls back to the account name), a removed
+avatar isn't saved into new comments, a cropped avatar is a small 128-pixel
+JPEG, and new comments carry it through saving.

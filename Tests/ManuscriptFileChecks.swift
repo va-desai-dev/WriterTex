@@ -117,7 +117,8 @@ struct ManuscriptFileChecks {
         }
         let targets = CiteTexTargets.shared.targets.count
         let newManuscript = ManuscriptFile()
-        let manuscriptWindow = mount(ManuscriptWindow(file: newManuscript, fileURL: nil))
+        let manuscriptWindow = mount(ManuscriptWindow(file: newManuscript, fileURL: nil)
+            .environmentObject(WorkspaceSessionManager()))
         try await settle { views(in: manuscriptWindow.contentView!).contains { $0 is MarkdownRichTextView } }
         check(newManuscript.editor != nil, "A new manuscript window makes its session")
         check(views(in: manuscriptWindow.contentView!).contains { $0 is MarkdownRichTextView },

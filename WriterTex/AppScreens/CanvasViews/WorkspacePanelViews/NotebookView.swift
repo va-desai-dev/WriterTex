@@ -84,7 +84,7 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
     }
 
     @ViewBuilder
-    private func combineMenu(_ families: [AnalysisOperationKind.Family], title: String, symbol: String) -> some View {
+    private func combineMenu(_ families: [AnalysisOperationKind.Family], title: LocalizedStringKey, symbol: String) -> some View {
         Menu {
             ForEach(families, id: \.self) { family in
                 ForEach(family.kinds) { kind in
@@ -113,12 +113,12 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
     var body: some CustomizableToolbarContent {
         ToolbarItem(id: "nav-content", placement: .navigation) {
             Toggle(isOn: $showsNotebook) {
-                Label(showsNotebook ? "Analyses" : "Dataset",
+                Label(showsNotebook ? String(localized: "Analyses") : String(localized: "Dataset"),
                       systemImage: showsNotebook ? "graph.2d" : "tablecells.fill.badge.ellipsis")
             }
             .toggleStyle(.button)
             .disabled(selection == nil)
-            .help(showsNotebook ? "Show the selected dataset" : "Show the analysis steps")
+            .help(showsNotebook ? String(localized: "Show the selected dataset") : String(localized: "Show the analysis steps"))
         }
 
         ToolbarItem(id: "missing-data-field", placement: .principal) {
@@ -172,8 +172,8 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
             }
             .disabled(!model.steps.contains { model.canRun($0) } || !model.runningSteps.isEmpty)
             .help(model.steps.isEmpty
-                  ? "Add a step to run"
-                  : "Run every step that hasn’t run yet")
+                  ? String(localized: "Add a step to run")
+                  : String(localized: "Run every step that hasn’t run yet"))
         }
         ToolbarItem(id: "import-item") {
             Button { isImporting = true } label: {
@@ -202,7 +202,7 @@ struct NotebookActions: View {
                 Label("Export Results", systemImage: "square.and.arrow.up")
             }
             .disabled(model.results.isEmpty)
-            .help(model.results.isEmpty ? "Run a step to have results to export" : "Save these results as a manuscript or a Markdown report")
+            .help(model.results.isEmpty ? String(localized: "Run a step to have results to export") : String(localized: "Save these results as a manuscript or a Markdown report"))
             Button {
                 exporter.exportRScript()
             } label: {
@@ -222,7 +222,7 @@ struct NotebookExporter {
 
     /// Saves the results as a `.wrtx` and opens it in its own manuscript window.
     func exportManuscript() {
-        let title = notebookURL.map { "\($0.deletingPathExtension().lastPathComponent) Results" } ?? "Analysis Results"
+        let title = notebookURL.map { String(localized: "\($0.deletingPathExtension().lastPathComponent) Results") } ?? String(localized: "Analysis Results")
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.writerTexManuscript]
         panel.nameFieldStringValue = "\(title).wrtx"
@@ -263,8 +263,9 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
     case describe, frequency, crossTabulation
     case oneSampleT, independentT, pairedT, oneWayANOVA, twoWayANOVA
     case correlation
-    case linearRegression
+    case linearRegression, pathModel
     case chiSquareIndependence
+    
 
     var id: String { self.rawValue }
 
@@ -308,7 +309,7 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
             case .describe, .frequency, .crossTabulation: .describe
             case .oneSampleT, .independentT, .pairedT, .oneWayANOVA, .twoWayANOVA: .compareMeans
             case .correlation: .correlate
-            case .linearRegression: .regression
+            case .linearRegression, .pathModel: .regression
             case .chiSquareIndependence: .categorical
         }
     }
@@ -326,6 +327,7 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
             case .correlation: String(localized: "Correlation Matrix…")
             case .linearRegression: String(localized: "Linear Regression…")
             case .chiSquareIndependence: String(localized: "Chi-Square Test of Independence…")
+            case .pathModel: String(localized: "Observed Path Model…")
         }
     }
 
@@ -342,6 +344,7 @@ enum AnalysisOperationKind: String, CaseIterable, Identifiable {
             case .oneWayANOVA: [.one(String(localized: "Outcome")), .one(String(localized: "Factor"))]
             case .twoWayANOVA: [.one(String(localized: "Outcome")), StepRole(label: String(localized: "Factors"), count: 2...2)]
             case .linearRegression: [.one(String(localized: "Outcome")), .many(String(localized: "Predictors"), codesLevels: true)]
+            case .pathModel: [.many(String(localized: "Variables"), atLeast: 2)]
         }
     }
 
@@ -405,7 +408,7 @@ private struct NotebookStepCard: View {
                 }
                 .buttonStyle(.glassButton)
                 .labelStyle(.iconOnly)
-                .help(model.outputs[step.id] == nil ? "Remove this step" : "Remove this step and its output")
+                .help(model.outputs[step.id] == nil ? String(localized: "Remove this step") : String(localized: "Remove this step and its output"))
             }
             if let output = model.outputs[step.id] {
                 let result = output.result
@@ -420,6 +423,9 @@ private struct NotebookStepCard: View {
                 }
                 ForEach(result.tables) { table in
                     AnalysisTableView(table: table)
+                }
+                if let diagram = output.standardizedPathDiagram {
+                    PathModelResultView(diagram: diagram)
                 }
             } else if let failure = model.failures[step.id] {
                 Label(failure, systemImage: "exclamationmark.triangle")
@@ -555,7 +561,7 @@ struct NotebookVariableLabel: View {
     let header: String
 
     var body: some View {
-        Label(header.isEmpty ? "Column \(index + 1)" : header,
+        Label(header.isEmpty ? String(localized: "Column \(index + 1)") : header,
               systemImage: model.type(of: index, in: dataset)?.icon ?? "questionmark")
     }
 }
@@ -658,18 +664,19 @@ struct NotebookStepComposer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .focusEffectDisabled()
-        .paneBar(.bottom) {
-            PaneBar(edge: .bottom) {
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .glassButtonStyle()
+        .hardScrollEdge(for: .all)
+        .safeAreaBarOrInset(edge: .bottom) {
+            PaneBar(edge: .bottom, showsDivider: true) {
+                Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
+                    .buttonStyle(.glassButton)
                 Spacer()
-                Button("Add Step") { onAdd(self.makeStep()) }
-                    .glassButtonStyle(prominent: true)
+                Button("Add Step", systemImage: "checkmark") { onAdd(self.makeStep()) }
+                    .buttonStyle(.glassButton)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!self.isValid)
             }
         }
-        .paneBar(.top) {
+        .safeAreaBarOrInset(edge: .top) {
             PaneBar(showsDivider: false) {
                 Text(kind.title.replacingOccurrences(of: "…", with: "")).font(.title3).bold()
                 Spacer()
@@ -769,7 +776,7 @@ struct NotebookStepComposer: View {
             .accessibilityAddTraits(isActive ? .isSelected : [])
 
             if columns.isEmpty {
-                Text(spec.takesSeveral ? "Click or drag variables here…" : "Click or drag a variable here…")
+                Text(spec.takesSeveral ? String(localized: "Click or drag variables here…") : String(localized: "Click or drag a variable here…"))
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
             }
@@ -978,6 +985,7 @@ struct NotebookStepComposer: View {
                             isCategorical: categorical.contains(index),
                             referenceLevel: categorical.contains(index) ? baselines[index] : nil)
                     })
+            case .pathModel: .pathModel(ObservedPathModel(paths: []))
         }
         return AnalysisStep(dataset: dataset, scope: .allRows,
                             missing: missing, adjustment: adjustment, operation: operation)

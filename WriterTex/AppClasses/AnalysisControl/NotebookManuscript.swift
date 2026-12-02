@@ -16,10 +16,10 @@ import AppKit
     ) -> NSAttributedString {
         let manuscript = NotebookManuscript()
         let output = NSMutableAttributedString(attributedString: manuscript.heading(title, 1))
-        output.append(manuscript.paragraph("Exported \(Date().formatted(date: .abbreviated, time: .shortened))."))
+        output.append(manuscript.paragraph(String(localized: "Exported \(Date().formatted(date: .abbreviated, time: .shortened)).")))
         output.append(manuscript.paragraph(missingCodes.isEmpty
-            ? "Only empty cells were set as missing data."
-            : "All cells with the following: \(missingCodes.joined(separator: ", "))" + "were considered as missing data."))
+            ? String(localized: "Only empty cells were set as missing data.")
+            : String(localized: "Missing codes: \(missingCodes.joined(separator: ", ")).")))
         for (position, step) in steps.enumerated() {
             output.append(manuscript.section(step, number: position + 1, result: results[step.id], failure: failures[step.id]))
         }
@@ -38,11 +38,11 @@ import AppKit
     func section(_ step: AnalysisStep, number: Int, result: AnalysisResult?, failure: String?) -> NSAttributedString {
         let output = NSMutableAttributedString(attributedString: heading("\(number). \(step.title)", 2))
         if let failure {
-            output.append(paragraph("Did Not Run: \(failure)"))
+            output.append(paragraph(String(localized: "Did Not Run: \(failure)")))
             return output
         }
         guard let result else {
-            output.append(paragraph("Not Run."))
+            output.append(paragraph(String(localized: "Not Run.")))
             return output
         }
         output.append(paragraph(Self.inputLine(step, result.input), .emphasis))
@@ -70,22 +70,16 @@ import AppKit
     }
 
     private static func inputLine(_ step: AnalysisStep, _ input: AnalysisInputSummary) -> String {
-        let mPolicy = step.missing
-        let mLabel = mPolicy.rawValue
         let scope = input.scope
         let s = scope.label
         let fullScope = scope == .allRows
         let d = input.datasetLabel
-        let mText = switch mPolicy {
-            case .fail: "\(mLabel)"
-            case .listwise, .pairwise: "\(mLabel) Deletion"
-        }
-        let m = "Missing Policy: \(mText)"
+        let m = String(localized: "Missing Policy: \(step.missing.displayName)")
         let t = "\(input.capturedAt.formatted(date: .numeric, time: .standard))"
         if fullScope {
-            return "Data: \(d) | \(input.rowCount) Total Rows | \(m) | \(t)"
+            return String(localized: "Data: \(d) | \(input.rowCount) Total Rows | \(m) | \(t)")
         } else {
-            return "Data: \(d) | \(input.rowCount) Rows (\(s)) | \(m) | \(t)"
+            return String(localized: "Data: \(d) | \(input.rowCount) Rows (\(s)) | \(m) | \(t)")
         }
     }
 

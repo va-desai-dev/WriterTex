@@ -100,7 +100,9 @@ struct ManuscriptCitationSource {
             let code = MarkdownInlineStyle(attributes).contains(.code)
                 || (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.contains { $0 is MarkdownCodeBlock } == true
             let externalLink = attributes[.link] != nil && !isLink(attributes[.link])
-            if code || attributes[.markdownSpan] != nil || externalLink || attributes[.attachment] != nil {
+            // A citation in text marked deleted stays as typed and isn't in the references.
+            if code || attributes[.markdownSpan] != nil || externalLink || attributes[.attachment] != nil
+                || attributes[.trackedDeletion] != nil {
                 prose = false
                 stop.pointee = true
             }

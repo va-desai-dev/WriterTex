@@ -328,6 +328,9 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     var styles = DocumentStyles()
     /// Per-editor accessibility scale; never part of document styles or export.
     var textZoom: CGFloat = 1
+    /// Comments marked resolved. Their text keeps its anchor and margin bubble
+    /// but isn't tinted. Editor only; the editor keeps it current.
+    var resolvedComments: Set<String> = []
 
     init(theme: ManuscriptPalette, manuscript: ManuscriptStyle, medium: Medium, codeBackground: NSColor? = nil) {
         self.theme = theme
@@ -534,9 +537,20 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         attributes[.underlineColor] = under ? theme.strikethroughColor : nil
         attributes[.strikethroughStyle] = strike ? NSUnderlineStyle.single.rawValue : nil
         attributes[.strikethroughColor] = strike ? theme.strikethroughColor : nil
+        // Pending changes draw over the run's own decorations in the editor
+        // only; exports decide for themselves how to show them.
+        if medium == .editor, attributes[.trackedDeletion] != nil {
+            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            attributes[.strikethroughColor] = Self.trackedDeletionColor
+        } else if medium == .editor, attributes[.trackedInsertion] != nil {
+            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attributes[.underlineColor] = Self.trackedInsertionColor
+        }
         // Code paints its own background, so it wins over a highlight.
+        // A comment's text is tinted in the editor, unless the author highlighted it.
         attributes[.backgroundColor] = inline.contains(.code) ? codeFill
-            : inline.contains(.highlight) ? highlightColor(for: attributes) : nil
+            : inline.contains(.highlight) ? highlightColor(for: attributes)
+            : commentTint(for: attributes)
         let heading = attributes[.markdownHeading] as? Int
 
         if let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle {
@@ -580,6 +594,10 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     /// quotes muted and the rest in the Body style's color. Files store no
     /// display colors, so reopening, page and style changes all go through here.
     func color(for attributes: [NSAttributedString.Key: Any]) -> NSColor {
+        if medium == .editor {
+            if attributes[.trackedDeletion] != nil { return Self.trackedDeletionColor }
+            if attributes[.trackedInsertion] != nil { return Self.trackedInsertionColor }
+        }
         let span = attributes[.markdownSpan] as? String ?? ""
         if span.hasPrefix("wiki:") || span.hasPrefix("image:") { return theme.link }
         // Overrides the role's color the way a highlight overrides its background.
@@ -600,6 +618,22 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     }
 
 
+    /// Ink for pending changes, the same on every page color.
+    static let trackedInsertionColor = NSColor(srgbRed: 0.0, green: 0.42, blue: 0.85, alpha: 1)
+    static let trackedDeletionColor = NSColor(srgbRed: 0.80, green: 0.13, blue: 0.13, alpha: 1)
+    static let commentTint = NSColor(srgbRed: 1.0, green: 0.80, blue: 0.0, alpha: 0.28)
+    /// The margin bubble of an open comment: the tint's ink, opaque.
+    static let commentMarkerColor = NSColor(srgbRed: 0.93, green: 0.62, blue: 0.0, alpha: 1)
+    /// Deeper where comments overlap, so the reader knows there is more than one.
+    static let overlappingCommentTint = NSColor(srgbRed: 1.0, green: 0.72, blue: 0.0, alpha: 0.46)
+
+    /// The tint behind text with open comments: deeper where they overlap.
+    func commentTint(for attributes: [NSAttributedString.Key: Any]) -> NSColor? {
+        guard medium == .editor else { return nil }
+        let open = DocumentComment.ids(attributes[.commentID]).filter { !resolvedComments.contains($0) }
+        return open.isEmpty ? nil : open.count > 1 ? Self.overlappingCommentTint : Self.commentTint
+    }
+
     func highlightColor(for attributes: [NSAttributedString.Key: Any]) -> NSColor {
         (attributes[.manuscriptHighlightColor] as? String).flatMap { NSColor.sRGB(colorCode: $0) } ?? theme.highlightColor
     }
@@ -611,8 +645,14 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
             if inline.contains(.highlight), !inline.contains(.code) {
                 text.addAttribute(.backgroundColor, value: highlightColor(for: attributes), range: subrange)
             }
-            if attributes[.strikethroughColor] != nil { text.addAttribute(.strikethroughColor, value: theme.strikethroughColor, range: subrange) }
-            if attributes[.underlineColor] != nil { text.addAttribute(.underlineColor, value: theme.strikethroughColor, range: subrange) }
+            let deleted = medium == .editor && attributes[.trackedDeletion] != nil
+            let inserted = medium == .editor && !deleted && attributes[.trackedInsertion] != nil
+            if attributes[.strikethroughColor] != nil {
+                text.addAttribute(.strikethroughColor, value: deleted ? Self.trackedDeletionColor : theme.strikethroughColor, range: subrange)
+            }
+            if attributes[.underlineColor] != nil {
+                text.addAttribute(.underlineColor, value: inserted ? Self.trackedInsertionColor : theme.strikethroughColor, range: subrange)
+            }
         }
     }
 

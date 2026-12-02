@@ -113,9 +113,11 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
 
     /// The semantic rich text both exporters start from: citations formatted,
     /// the reference list added and each level's capitalization applied.
+    /// Pending changes read as accepted unless `keepsTrackedChanges`, for an
+    /// exporter that writes them as revisions of its own.
     static func manuscriptText(_ source: NSAttributedString, baseURL: URL?, style: MarkdownStyleSheet, settings: ManuscriptExportSettings,
-                               citations: ManuscriptCitationSource?) -> (text: NSMutableAttributedString, missing: [String]) {
-        let text = NSMutableAttributedString(attributedString: source)
+                               citations: ManuscriptCitationSource?, keepsTrackedChanges: Bool = false) -> (text: NSMutableAttributedString, missing: [String]) {
+        let text = NSMutableAttributedString(attributedString: keepsTrackedChanges ? source : TrackedChanges.accepted(source))
         var blocks: [ObjectIdentifier: NSTextBlock] = [:]
         var tables: [ObjectIdentifier: MarkdownTable] = [:]
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
@@ -283,7 +285,7 @@ extension FileBrowserModel {
         let baseURL = selectedFile?.deletingLastPathComponent()
         let (data, missing) = switch format {
         case .pdf: ManuscriptPDF.render(text, baseURL: baseURL, title: title, settings: settings, citations: citations)
-        case .docx: ManuscriptDOCX.render(text, baseURL: baseURL, title: title, settings: settings, citations: citations)
+        case .docx: ManuscriptDOCX.render(text, baseURL: baseURL, title: title, settings: settings, citations: citations, comments: comments)
         }
         let url = folder.appendingPathComponent(title).appendingPathExtension(format.rawValue)
         try data.write(to: url, options: .atomic)

@@ -1,0 +1,35 @@
+{
+  "extension_name": {
+    "message": "WriterTexCiteTex"
+  },
+  "extension_description": {
+    "message": "将学术网页中的引文发送到 WriterTex 中当前使用的 .bib 文件。"
+  },
+  "capture_button": {
+    "message": "发送引文到 WriterTex"
+  },
+  "reading_page": {
+    "message": "正在读取页面…"
+  },
+  "inaccessible_tab": {
+    "message": "CiteTex 无法访问所选的 Safari 标签页。请允许 CiteTex 在此网站上运行，然后在文章页面上重新打开工具栏弹出窗口。"
+  },
+  "unreadable_page": {
+    "message": "CiteTex 找到了标签页，但无法读取页面。请允许 CiteTex 在此网站上运行，重新加载文章，然后再试一次。"
+  },
+  "no_metadata": {
+    "message": "此页面上未找到引文元数据。"
+  },
+  "fetching_csl": {
+    "message": "正在获取 CSL-JSON…"
+  },
+  "saving": {
+    "message": "正在保存…"
+  },
+  "saved": {
+    "message": "已保存。"
+  },
+  "save_failed": {
+    "message": "无法保存。"
+  }
+}

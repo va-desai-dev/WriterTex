@@ -27,26 +27,26 @@ struct SidebarToggleMenu<Tab: Hashable & Identifiable, TabLabel: View>: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
                 Divider()
-                Button(isShown ? "Hide sidebar" : "Show sidebar") { isShown.toggle() }
+                Button(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar")) { isShown.toggle() }
             } label: {
                 toggleLabel
             } primaryAction: {
                 isShown.toggle()
             }
             .menuIndicator(.hidden)
-            .help(isShown ? "Hide sidebar" : "Show sidebar")
+            .help(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar"))
         } else {
             Button {
                 isShown.toggle()
             } label: {
                 toggleLabel
             }
-            .help(isShown ? "Hide sidebar" : "Show sidebar")
+            .help(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar"))
         }
     }
 
     private var toggleLabel: some View {
-        Label(isShown ? "Hide sidebar" : "Show sidebar", systemImage: "sidebar.leading")
+        Label(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar"), systemImage: "sidebar.leading")
     }
 
     /// Picking a tab from the menu also brings the sidebar back.
@@ -120,7 +120,9 @@ struct SidebarTabCommands: Commands {
                 Divider()
                 ForEach(Array(tabs.items.prefix(9).enumerated()), id: \.element.id) {index, item in
                     let isThisItemOpen = (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
-                    Toggle("\(isThisItemOpen ? "Hide" : "Show") \(item.title) Sidebar",
+                    Toggle(isThisItemOpen
+                        ? String(localized: "Hide \(item.title) Sidebar")
+                        : String(localized: "Show \(item.title) Sidebar"),
                            isOn: Binding {
                         (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
                     } set: { shown in
@@ -150,7 +152,9 @@ struct InspectorTabCommands: Commands {
                 Divider()
                 ForEach(Array(tabs.items.prefix(9).enumerated()), id: \.element.id) { index, item in
                     let isThisItemOpen = (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
-                    Toggle("\(isThisItemOpen ? "Hide" : "Show") \(item.title) Inspector",
+                    Toggle(isThisItemOpen
+                        ? String(localized: "Hide \(item.title) Inspector")
+                        : String(localized: "Show \(item.title) Inspector"),
                            isOn: Binding {
                         (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
                     } set: { shown in

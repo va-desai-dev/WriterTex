@@ -41,7 +41,7 @@ struct FindModeMenu: View {
             Button("Replace") { showsReplace = true; onSelect(true) }
         } label: {
             HStack(alignment: .center, spacing: 4) {
-                    Label(showsReplace ? "Replace" : "Find", systemImage: "magnifyingglass")
+                    Label(showsReplace ? String(localized: "Replace") : String(localized: "Find"), systemImage: "magnifyingglass")
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8))
             }

@@ -41,7 +41,7 @@ struct CitationInsertionCard: View {
             .scrollContentBackground(.hidden)
             .overlay {
                 if matches.isEmpty {
-                    Text(library.entries.isEmpty ? "No references in this bibliography" : "No matches")
+                    Text(library.entries.isEmpty ? String(localized: "No references in this bibliography") : String(localized: "No matches"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -117,16 +117,24 @@ struct CitationInsertionCard: View {
 /// reference the marker cites, in its order.
 struct CitationPopover: View {
     let entries: [BibEntry]
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-                if index > 0 { Divider() }
-                Reference(entry: entry)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                    Reference(entry: entry)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 10)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                contentHeight = newHeight
             }
         }
-        .padding(14)
-        .frame(width: 340, alignment: .leading)
+        .frame(width: 340, height: min(contentHeight, 550), alignment: .leading)
     }
 
     private struct Reference: View {

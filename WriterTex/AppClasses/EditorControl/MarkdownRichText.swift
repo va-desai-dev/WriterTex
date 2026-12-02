@@ -23,6 +23,64 @@ extension NSAttributedString.Key {
     static let manuscriptColor = NSAttributedString.Key("WriterTex.manuscriptColor")
     /// Highlight ink chosen for this run; absent for legacy manuscript defaults.
     static let manuscriptHighlightColor = NSAttributedString.Key("WriterTex.manuscriptHighlightColor")
+    /// A tracked change's stamp, `author|ISO-8601 date` (see `TrackedChanges`).
+    /// Text marked inserted is pending; text marked deleted is still shown,
+    /// struck through, until the change is accepted. The style sheet draws both.
+    static let trackedInsertion = NSAttributedString.Key("WriterTex.trackedInsertion")
+    static let trackedDeletion = NSAttributedString.Key("WriterTex.trackedDeletion")
+}
+
+/// Stamps and views of a manuscript's tracked changes.
+@MainActor enum TrackedChanges {
+    static let keys: [NSAttributedString.Key] = [.trackedInsertion, .trackedDeletion]
+    private static let dates = ISO8601DateFormatter()
+
+    static func stamp(author: String, date: Date = Date()) -> String {
+        "\(author)|\(dates.string(from: date))"
+    }
+
+    /// The author part of a stamp; the date never contains a bar.
+    static func author(of stamp: Any?) -> String? {
+        guard let stamp = stamp as? String else { return nil }
+        guard let bar = stamp.lastIndex(of: "|") else { return stamp }
+        return String(stamp[..<bar])
+    }
+
+    static func date(of stamp: Any?) -> Date? {
+        guard let stamp = stamp as? String, let bar = stamp.lastIndex(of: "|") else { return nil }
+        return dates.date(from: String(stamp[stamp.index(after: bar)...]))
+    }
+
+    static func contains(_ text: NSAttributedString, in range: NSRange? = nil) -> Bool {
+        let scope = range ?? NSRange(location: 0, length: text.length)
+        guard scope.length > 0 else { return false }
+        var found = false
+        for key in keys where !found {
+            text.enumerateAttribute(key, in: scope) { value, _, stop in
+                if value != nil { found = true; stop.pointee = true }
+            }
+        }
+        return found
+    }
+
+    /// `text` as it reads with every change accepted: deletions gone,
+    /// insertions kept as ordinary text.
+    static func accepted(_ text: NSAttributedString) -> NSAttributedString {
+        guard contains(text) else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        let all = NSRange(location: 0, length: result.length)
+        var deleted: [NSRange] = []
+        result.enumerateAttribute(.trackedDeletion, in: all) { value, range, _ in
+            if value != nil { deleted.append(range) }
+        }
+        for range in deleted.reversed() { result.deleteCharacters(in: range) }
+        result.removeAttribute(.trackedInsertion, range: NSRange(location: 0, length: result.length))
+        return result
+    }
+
+    static func acceptedString(_ text: NSAttributedString) -> String {
+        accepted(text).string
+    }
 }
 
 /// Fit at layout time, so narrowing a window never changes the saved figure size.

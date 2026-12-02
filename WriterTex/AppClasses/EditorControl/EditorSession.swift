@@ -58,6 +58,11 @@ import UniformTypeIdentifiers
     var canInsertTable = false
     var selectionInTable = false
     var selectedColumnAlignment: MarkdownRichText.TableAlignment?
+    /// The caret or selection is in a pending change, so it can be accepted or rejected.
+    var selectionInTrackedChange = false
+    /// The manuscript holds pending changes, so Accept All and Reject All apply.
+    var hasTrackedChanges = false
+
     /// The project's bibliography, so the editor can resolve the citations it
     /// shows. Weak: the window's session control owns it.
     @ObservationIgnored weak var bibliography: BibLibrary?
@@ -128,6 +133,9 @@ import UniformTypeIdentifiers
         update(\.selectedColumnAlignment, view.selectedColumnAlignment)
         update(\.paragraphAlignment, view.currentParagraphAlignment)
         update(\.textZoom, view.textZoomScale)
+        update(\.selectionInTrackedChange, view.selectionInTrackedChange)
+        update(\.hasTrackedChanges, view.hasTrackedChanges)
+        update(\.anchoredCommentIDs, view.anchoredCommentIDs)
     }
 
     func update<Value: Equatable>(_ property: ReferenceWritableKeyPath<EditorSession, Value>, _ value: Value) {
@@ -356,11 +364,21 @@ import UniformTypeIdentifiers
             guard response == .OK, self.finder?.textView === view, let url = panel.url,
                   let image = NSImage(contentsOf: url) else { return }
 
-            window.makeFirstResponder(view)
             let alt = url.deletingPathExtension().lastPathComponent
-            view.insertFigure(image: image, alt: alt, url: url.path)
-            self.updateFormattingState(from: view)
+            self.insertFigure(image: image, alt: alt, source: url.path)
         }
+    }
+
+    /// File imports and generated diagrams share the manuscript's embedded-figure path.
+    @MainActor
+    @discardableResult
+    func insertFigure(image: NSImage, alt: String, source: String = "") -> Bool {
+        guard let view = finder?.textView as? MarkdownRichTextView,
+              let window = view.window, view.isEditable, view.canInsertTable else { return false }
+        window.makeFirstResponder(view)
+        let inserted = view.insertFigure(image: image, alt: alt, url: source)
+        updateFormattingState(from: view)
+        return inserted
     }
 
     /// Reveals the find bar and puts focus in its search field.
@@ -400,6 +418,149 @@ import UniformTypeIdentifiers
     func incrementalSearch() {
         finder?.incrementalSearch()
     }
+
+    // MARK: - Tracked Changes
+
+    /// Whether edits are tracked. The manuscript saves it (`FileBrowserModel.tracksChanges`);
+    /// the workspace keeps the two in step.
+    var isTrackingChanges = false {
+        didSet {
+            guard oldValue != isTrackingChanges else { return }
+            (finder?.textView as? MarkdownRichTextView)?.isTrackingChanges = isTrackingChanges
+        }
+    }
+
+
+    func toggleTrackChanges() {
+        isTrackingChanges.toggle()
+    }
+
+    func acceptCurrentChange() { review { $0.acceptChangeAtSelection() } }
+
+    func rejectCurrentChange() { review { $0.rejectChangeAtSelection() } }
+
+    func acceptAllChanges() { review { $0.acceptTrackedChanges(in: nil) } }
+
+    func rejectAllChanges() { review { $0.rejectTrackedChanges(in: nil) } }
+
+    private func review(_ action: (MarkdownRichTextView) -> Void) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        action(view)
+        updateFormattingState(from: view)
+    }
+
+    // MARK: - Comments
+
+    /// The manuscript's comment threads. The manuscript saves them
+    /// (`FileBrowserModel.comments`); the workspace keeps the two in step.
+    var comments: [DocumentComment] = [] {
+        didSet { (finder?.textView as? MarkdownRichTextView)?.updateCommentThreads(comments) }
+    }
+    /// Comments whose anchor is in the text: deleting one removes its anchor.
+    var anchoredCommentIDs: Set<String> = []
+    /// Anchored threads, open or resolved, in the order they were written.
+    var anchoredComments: [DocumentComment] { comments.filter { anchoredCommentIDs.contains($0.id) } }
+    var openComments: [DocumentComment] { anchoredComments.filter { !$0.isResolved } }
+    var activeCommentID: String?
+    /// The comments the popover pages through: those on the text it opened
+    /// over, oldest first. One unless comments overlap there.
+    var commentStack: [String] = []
+    /// Shows the comment popover at a range of the text; the editor sets these.
+    @ObservationIgnored var onPresentCommentPopover: ((String, NSRange) -> Void)?
+    @ObservationIgnored var onDismissCommentPopover: (() -> Void)?
+
+    func addCommentAtSelection() {
+        review { view in
+            let comment = DocumentComment()
+            guard let range = view.applyCommentAnchor(id: comment.id) else { return }
+            comments.append(comment)
+            present(comment.id, among: view.commentIDs(in: range), at: range)
+        }
+    }
+
+    /// Scrolls to a comment's text and opens its popover, with any comments overlapping it.
+    func showComment(id: String) {
+        review { view in
+            guard let range = view.commentRanges(id: id).first else { return }
+            view.scrollRangeToVisible(range)
+            present(id, among: view.commentIDs(in: range), at: range)
+        }
+    }
+
+    /// Opens the popover on the comments at a clicked character, the oldest first.
+    func showComments(_ ids: [String], at range: NSRange) {
+        guard let first = ordered(ids).first else { return }
+        present(first, among: ids, at: range)
+    }
+
+    private func present(_ id: String, among ids: [String], at range: NSRange) {
+        commentStack = ordered(ids)
+        activeCommentID = id
+        onPresentCommentPopover?(id, range)
+    }
+
+    /// Open threads in the order they were written.
+    private func ordered(_ ids: [String]) -> [String] {
+        comments.map(\.id).filter(ids.contains)
+    }
+
+    /// Pages the popover to the previous (-1) or next (+1) overlapping comment, wrapping around.
+    func showAdjacentComment(_ step: Int) {
+        guard commentStack.count > 1, let id = activeCommentID,
+              let index = commentStack.firstIndex(of: id) else { return }
+        activeCommentID = commentStack[(index + step + commentStack.count) % commentStack.count]
+    }
+
+    /// Marks threads resolved: their text keeps its anchor and a gray margin
+    /// bubble but loses its tint. One undo step, recorded by the manuscript.
+    func resolveComment(id: String) { setResolved(true, ids: [id]) }
+
+    func resolveAllComment(ids: [String]) { setResolved(true, ids: ids) }
+
+    func reopenComment(id: String) { setResolved(false, ids: [id]) }
+
+    private func setResolved(_ resolved: Bool, ids: [String]) {
+        let targets = Set(ids)
+        var changed = comments
+        for index in changed.indices where targets.contains(changed[index].id) { changed[index].isResolved = resolved }
+        if changed != comments { comments = changed }
+    }
+
+    /// Removes the thread with its anchor, tint and margin bubble.
+    func deleteComment(id: String) { deleteAllComments(ids: [id]) }
+
+    /// Removes threads with their anchors, tints and margin bubbles, as one
+    /// undo step. Undo brings the anchors back, and the threads with them;
+    /// saving drops a deleted thread for good. The popover moves on to the
+    /// next overlapping comment, or closes after the last.
+    func deleteAllComments(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let targets = Set(ids)
+        let first = commentStack.firstIndex(where: targets.contains) ?? 0
+        commentStack.removeAll(where: targets.contains)
+        if let active = activeCommentID, targets.contains(active) {
+            activeCommentID = commentStack.isEmpty ? nil : commentStack[min(first, commentStack.count - 1)]
+        }
+        if activeCommentID == nil { onDismissCommentPopover?() }
+        let name = ids.count == 1
+            ? String(localized: "Delete Comment", comment: "Undo action name.")
+            : String(localized: "Delete All Comments", comment: "Undo action name.")
+        review { $0.removeCommentAnchors(ids: targets, actionName: name) }
+    }
+
+    func setCommentBody(_ body: String, for id: String) {
+        guard let index = comments.firstIndex(where: { $0.id == id }), comments[index].body != body else { return }
+        comments[index].body = body
+    }
+
+    func addReply(to commentID: String, body: String) {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = comments.firstIndex(where: { $0.id == commentID }) else { return }
+        comments[index].replies.append(CommentReply(body: trimmed))
+    }
+
 }
 
 extension FocusedValues {

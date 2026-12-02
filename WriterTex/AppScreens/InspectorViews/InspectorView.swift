@@ -75,7 +75,7 @@ struct WritingInspector: View {
                         )
                     }
                 case .crossRef:
-                    CrossrefSearchTab(citationDestination: session.bibliography.fileURL)
+                    CrossrefSearchTab(citationLibrary: session.bibliography)
                 case .styles:
                     StylingInspector(
                         undoManager: undoManager,
@@ -93,13 +93,8 @@ struct WritingInspector: View {
     }
 
     private func createBibliography() {
-        let panel = NSSavePanel()
-        panel.title = String(localized: "New Bibliography")
-        panel.message = String(localized: "This manuscript will cite from the new .bib file.")
-        panel.allowedContentTypes = [.bibTeX]
-        panel.nameFieldStringValue = "references.bib"
-        panel.directoryURL = session.editor.selectedFile?.deletingLastPathComponent()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try session.createBibliography(at: url) } catch { createError = error.localizedDescription }
+        let store = session.bibliography.libraryStore
+        if let id = store.createBibliography() { session.bibliography.selectManaged(id) }
+        else { createError = store.errorMessage }
     }
 }

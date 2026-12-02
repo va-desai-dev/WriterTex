@@ -21,6 +21,7 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
     weak var library: BibLibrary?
     /// The window's, so choosing a bibliography marks the manuscript edited.
     weak var undoManager: UndoManager?
+    var libraryStore: BibLibraryStore?
     /// The .bib this window is reading, held open for the sandbox.
     private var accessed: URL?
 
@@ -43,7 +44,10 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
         // Without an editor, the colors and styles the window opened with are kept.
         let page = editor?.pageColors ?? ManuscriptDocument.pageColors(in: contents) ?? PageColors()
         let styles = editor?.styles ?? ManuscriptDocument.styles(in: contents) ?? DocumentStyles()
-        return try ManuscriptDocument.linking(text, to: bibliography, page: page, styles: styles)
+        let tracksChanges = editor?.tracksChanges ?? ManuscriptDocument.tracksChanges(in: contents)
+        let comments = editor?.comments ?? ManuscriptDocument.comments(in: contents)
+        return try ManuscriptDocument.linking(text, to: bibliography, page: page, styles: styles,
+                                              tracksChanges: tracksChanges, comments: comments)
     }
 
     nonisolated func fileWrapper(snapshot: Data, configuration: WriteConfiguration) throws -> FileWrapper {
@@ -55,6 +59,17 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
     }
 
     // MARK: BibSelectionStoring
+
+    var managedLibraryID: UUID? { bibliography?.libraryID }
+
+    func setManagedLibrary(_ id: UUID, name: String) {
+        guard !isRestoring else { return }
+        let previous = bibliography
+        bibliography = BibliographyLink(libraryID: id, name: name)
+        access(nil)
+        unreachableBibliography = nil
+        registerUndo(restoring: previous, named: String(localized: "Choose Bibliography"))
+    }
 
     func bibURL(forProject id: UUID, root: URL) -> URL? { resolveLink() }
 
@@ -86,7 +101,7 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
         let url = resolveLink()
         if url == nil { access(nil) }
         isRestoring = true
-        library?.select(url)
+        library?.restoreSelection()
         isRestoring = false
         registerUndo(restoring: current, named: String(localized: "Choose Bibliography"))
     }
@@ -99,6 +114,10 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
     /// The linked file, opened for the sandbox, or nil when this Mac can't reach it.
     private func resolveLink() -> URL? {
         guard let bibliography else { return nil }
+        if let id = bibliography.libraryID {
+            unreachableBibliography = (libraryStore ?? .shared).library(id) == nil ? bibliography.fileName : nil
+            return nil
+        }
         guard let (url, isStale) = bibliography.resolve() else {
             unreachableBibliography = bibliography.fileName
             return nil
@@ -126,15 +145,18 @@ final class ManuscriptSession {
     let bibliography: BibLibrary
     private var citeTexTargetID: UUID?
 
-    init(file: ManuscriptFile, fileURL: URL?) {
+    init(file: ManuscriptFile, fileURL: URL?, libraryStore: BibLibraryStore? = nil) {
+        let libraryStore = libraryStore ?? .shared
         self.file = file
+        file.libraryStore = libraryStore
         editor.hostDocument(file.contents, at: fileURL)
         file.editor = editor
         bibliography = BibLibrary(
             projectID: UUID(),
             root: fileURL?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser,
             selections: file,
-            inbox: CiteTexInbox(appGroup: CiteTexInbox.writerTexAppGroup)
+            inbox: .writerTex,
+            store: libraryStore
         )
         file.library = bibliography
         citeTexTargetID = CiteTexTargets.shared.register(bibliography, projectName: Self.name(fileURL))

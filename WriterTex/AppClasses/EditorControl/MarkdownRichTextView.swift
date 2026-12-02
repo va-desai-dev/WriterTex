@@ -24,6 +24,14 @@ enum MarkdownTableEdit: CaseIterable {
 /// shortcuts, independent of the document's rich-text storage.
 final class MarkdownRichTextView: NSTextView {
     var document: MarkdownRichText!
+    /// Each comment thread's id and whether it's resolved, for the margin bubbles.
+    var commentThreads: [String: Bool] = [:]
+    /// A margin bubble was clicked: the comments on its line, and where the first is anchored.
+    var onCommentMarkerClicked: (([String], NSRange) -> Void)?
+    /// Where the next comment popover points, when a bubble rather than text opened it.
+    var commentPopoverAnchor: NSRect?
+    /// Draws the margin bubbles over the text view; added with the first comment.
+    var commentMargin: CommentMarginView?
     private var isPasting = false
     private var hasPalette = false
     /// Only the untouched row added by Return can be removed by a second Return.
@@ -72,8 +80,9 @@ final class MarkdownRichTextView: NSTextView {
     private func setCursor(for event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard visibleRect.contains(point) else { return }
-        (isLink(at: point) ? NSCursor.pointingHand : NSCursor.iBeam).set()
+        (isLink(at: point) || commentMarker(at: point) != nil ? NSCursor.pointingHand : NSCursor.iBeam).set()
     }
+
 
     private func isLink(at point: NSPoint) -> Bool {
         guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return false }
@@ -92,10 +101,13 @@ final class MarkdownRichTextView: NSTextView {
         let repaint = backingAlignedRect(rect.insetBy(dx: -pixel.width, dy: -pixel.height),
                                          options: .alignAllEdgesOutward)
         super.setNeedsDisplay(repaint, avoidAdditionalLayout: flag)
+        // Lines move with the text, and their margin bubbles with them.
+        commentMargin?.setNeedsDisplay(commentMargin?.marginRect ?? .zero)
     }
 
     override func didChangeText() {
         returnRow = nil
+        finishPendingTrackedInsertion()
         // Undo may restore fonts captured at another accessibility scale.
         if undoManager?.isUndoing == true || undoManager?.isRedoing == true, let storage = textStorage {
             storage.beginEditing()
@@ -270,6 +282,10 @@ final class MarkdownRichTextView: NSTextView {
         defer { manager?.endUndoGrouping() }
         // Supply the new string so native Undo tracks Unicode length changes,
         // in addition to the style's attributes and document metadata.
+        // Redefining a style is formatting, never a tracked change, even where
+        // its capitalization rewrites letters.
+        isApplyingTrackedEdit = true
+        defer { isApplyingTrackedEdit = false }
         guard shouldChangeText(in: range, replacementString: changed.string) else { return }
         document.style = sheet
         storage.beginEditing()
@@ -357,7 +373,9 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
-        let shortcutEligible = !isPasting && !hasMarkedText() && selectedRange().length == 0
+        // Typing shortcuts rewrite delimiters already typed; with changes tracked
+        // that would be a deletion and an insertion, so they type literally.
+        let shortcutEligible = !isPasting && !hasMarkedText() && selectedRange().length == 0 && !isTrackingChanges
             && (replacementRange.location == NSNotFound || replacementRange == selectedRange())
         var insertion = insertString
         let incoming = (insertString as? NSAttributedString)
@@ -385,6 +403,16 @@ final class MarkdownRichTextView: NSTextView {
                 contextual.append(incoming)
                 let mapped = MarkdownTextCase.apply(to: contextual, range: inserted, style: document.style, selection: inserted)
                 insertion = contextual.attributedSubstring(from: mapped)
+            }
+        }
+        var replacementRange = replacementRange
+        if isTrackingChanges, !isApplyingTrackedEdit, !hasMarkedText() {
+            // Typing or pasting over a selection: the selection becomes a deletion,
+            // and what replaces it goes in after it, keeping its own formatting.
+            let target = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+            if target.length > 0 {
+                markDeleted([target], caretAfter: true)
+                replacementRange = selectedRange()
             }
         }
         super.insertText(insertion, replacementRange: replacementRange)
@@ -488,6 +516,10 @@ final class MarkdownRichTextView: NSTextView {
     /// One undo step, so ⌘Z brings back exactly what was typed.
     @discardableResult private func replace(_ range: NSRange, with replacement: NSAttributedString) -> Bool {
         guard let storage = textStorage else { return false }
+        if isTrackingChanges, !isApplyingTrackedEdit,
+           (storage.string as NSString).substring(with: range) != replacement.string {
+            return replaceTracked(range, with: replacement)
+        }
         breakUndoCoalescing()
         guard shouldChangeText(in: range, replacementString: replacement.string) else { return false }
         storage.replaceCharacters(in: range, with: replacement)
@@ -802,9 +834,10 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     /// Like tables, figures go after the current paragraph without replacing selected prose.
-    func insertFigure(image: NSImage, alt: String, url: String) {
+    @discardableResult
+    func insertFigure(image: NSImage, alt: String, url: String) -> Bool {
         guard canInsertTable, let storage = textStorage,
-              image.size.width > 0, image.size.height > 0 else { return }
+              image.size.width > 0, image.size.height > 0 else { return false }
         let text = string as NSString
         let paragraph = text.paragraphRange(for: NSRange(location: selectedRange().location, length: 0))
         let content = Self.trimmed(paragraph, in: text)
@@ -824,10 +857,11 @@ final class MarkdownRichTextView: NSTextView {
         if NSMaxRange(range) >= storage.length {
             replacement.append(NSAttributedString(string: "\n", attributes: document.style.bodyAttributes))
         }
-        guard replace(range, with: replacement) else { return }
+        guard replace(range, with: replacement) else { return false }
         setSelectedRange(NSRange(location: caret, length: 0))
         typingAttributes = document.style.bodyAttributes
         scrollRangeToVisible(selectedRange())
+        return true
     }
 
     /// Nil for an unhighlighted or mixed-color selection.
@@ -1181,7 +1215,15 @@ final class MarkdownRichTextView: NSTextView {
         if type == Self.manuscriptPasteboardType {
             guard let data = pboard.data(forType: type),
                   let rich = try? ManuscriptDocument.decode(data, using: document) else { return false }
-            insertText(rich, replacementRange: selectedRange())
+            // Another manuscript's pending changes travel with it; pasted into a
+            // tracked document, the passage reads as accepted and is one insertion.
+            keepsIncomingMarks = !isTrackingChanges
+            defer { keepsIncomingMarks = false }
+            // Comments belong to the passage's own manuscript; the text pastes without them.
+            let pasted = NSMutableAttributedString(attributedString: isTrackingChanges ? TrackedChanges.accepted(rich) : rich)
+            pasted.removeAttribute(.commentID, range: NSRange(location: 0, length: pasted.length))
+            document.style.restyle(pasted, in: NSRange(location: 0, length: pasted.length))
+            insertText(pasted, replacementRange: selectedRange())
             return true
         }
         if let documentType = Self.richPasteboardTypes[type.rawValue] {
@@ -1201,7 +1243,7 @@ final class MarkdownRichTextView: NSTextView {
             return pboard.setData(data, forType: type)
         }
         if let documentType = Self.richPasteboardTypes[type.rawValue], let storage = textStorage {
-            let text = ManuscriptDocument.unscaled(storage.attributedSubstring(from: selectedRange()))
+            let text = ManuscriptDocument.unscaled(acceptedForExport(storage.attributedSubstring(from: selectedRange())))
             guard let data = try? text.data(from: NSRange(location: 0, length: text.length),
                                             documentAttributes: [.documentType: documentType]) else { return false }
             return pboard.setData(data, forType: type)
@@ -1211,6 +1253,429 @@ final class MarkdownRichTextView: NSTextView {
         }
         guard let storage = textStorage, selectedRange().length > 0 else { return false }
         let selection = storage.attributedSubstring(from: selectedRange())
-        return pboard.setString(selection.string, forType: type)
+        return pboard.setString(TrackedChanges.acceptedString(selection), forType: type)
+    }
+
+    // MARK: - Tracked Changes
+    //
+    // Every edit reaches the text through `shouldChangeText`, so that is where
+    // changes are tracked: typing, paste, cut, drag, word and line deletes,
+    // autocorrect, Find & Replace and Writing Tools alike. Insertions are left
+    // to AppKit and marked once they land (`didChangeText`), keeping native
+    // undo coalescing and pasted formatting. Deletions and replacements are
+    // performed here instead, as one undoable edit that keeps the old text.
+
+    /// Who new changes are stamped with: the authoring name from Settings.
+    var trackedAuthorName: String {
+        commentAuthorName()
+    }
+
+
+    /// Edits become pending changes instead of changing the text outright.
+    var isTrackingChanges = false {
+        didSet {
+            guard oldValue != isTrackingChanges else { return }
+            typingAttributes = untracked(typingAttributes)
+        }
+    }
+
+    /// Set while this view makes an edit that must not be tracked again: a
+    /// change being recorded, accepted or rejected, or a style redefinition.
+    private var isApplyingTrackedEdit = false
+    /// Set while an override forwards to AppKit, which may call the other
+    /// `shouldChangeText` variant for the same edit.
+    private var isForwardingShouldChange = false
+    /// Set while an input method's provisional text is being placed.
+    private var isSettingMarkedText = false
+    /// A WriterTex paste with tracking off keeps the source's pending changes.
+    private var keepsIncomingMarks = false
+    /// Text AppKit is inserting, and whether it lands tracked or cleaned.
+    private var pendingInsertion: (range: NSRange, tracked: Bool)?
+
+    /// A stamp continues an adjacent change by the same author made recently,
+    /// so one sitting's typing is one change rather than one per second.
+    private func changeStamp(_ key: NSAttributedString.Key, around range: NSRange) -> String {
+        guard let storage = textStorage else { return TrackedChanges.stamp(author: trackedAuthorName) }
+        for index in [range.location - 1, NSMaxRange(range)] where index >= 0 && index < storage.length {
+            let stamp = storage.attribute(key, at: index, effectiveRange: nil)
+            if TrackedChanges.author(of: stamp) == trackedAuthorName,
+               let date = TrackedChanges.date(of: stamp), Date().timeIntervalSince(date) < 600,
+               let stamp = stamp as? String {
+                return stamp
+            }
+        }
+        return TrackedChanges.stamp(author: trackedAuthorName)
+    }
+
+    /// `attributes` with no pending-change marks, decorated as ordinary text.
+    private func untracked(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        guard document != nil, attributes[.trackedInsertion] != nil || attributes[.trackedDeletion] != nil else { return attributes }
+        var cleaned = attributes
+        cleaned[.trackedInsertion] = nil
+        cleaned[.trackedDeletion] = nil
+        document.style.apply(to: &cleaned)
+        cleaned[.foregroundColor] = document.style.color(for: cleaned)
+        return cleaned
+    }
+
+    private func redraw(_ range: NSRange) {
+        guard let storage = textStorage, range.length > 0, NSMaxRange(range) <= storage.length else { return }
+        document.style.restyle(storage, in: range)
+        document.style.recolor(storage, in: range)
+    }
+
+    // MARK: Interception
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if !isForwardingShouldChange, let handled = trackChange([affectedCharRange], [replacementString]) { return handled }
+        let wasForwarding = isForwardingShouldChange
+        isForwardingShouldChange = true
+        defer { isForwardingShouldChange = wasForwarding }
+        let allowed = super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        if !allowed, !wasForwarding { pendingInsertion = nil }
+        return allowed
+    }
+
+    override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        let strings: [String?] = replacementStrings ?? Array(repeating: nil, count: affectedRanges.count)
+        if !isForwardingShouldChange, let handled = trackChange(affectedRanges.map(\.rangeValue), strings) { return handled }
+        let wasForwarding = isForwardingShouldChange
+        isForwardingShouldChange = true
+        defer { isForwardingShouldChange = wasForwarding }
+        let allowed = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        if !allowed, !wasForwarding { pendingInsertion = nil }
+        return allowed
+    }
+
+    /// Nil lets AppKit make the edit; false means it was made here, as a change.
+    private func trackChange(_ ranges: [NSRange], _ strings: [String?]) -> Bool? {
+        guard let storage = textStorage, !isApplyingTrackedEdit, ranges.count == strings.count,
+              undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return nil }
+        // Attribute-only changes (formatting) aren't tracked.
+        let edits = zip(ranges, strings).compactMap { range, string in string.map { (range: range, text: $0) } }
+        guard edits.count == ranges.count, !edits.isEmpty,
+              edits.allSatisfy({ NSMaxRange($0.range) <= storage.length }) else { return nil }
+        let source = storage.string as NSString
+        // Restyling rewrites the same characters.
+        guard edits.contains(where: { source.substring(with: $0.range) != $0.text }) else { return nil }
+
+        let single = edits.count == 1 ? edits[0] : nil
+        guard isTrackingChanges else {
+            // Typing beside a pending change mustn't continue it once tracking is off.
+            if let single, !single.text.isEmpty {
+                pendingInsertion = (NSRange(location: single.range.location, length: (single.text as NSString).length), false)
+            }
+            return nil
+        }
+        // An input method's provisional text (accents, Japanese) is replaced in
+        // place until committed; each version lands as an insertion.
+        if hasMarkedText() || isSettingMarkedText {
+            if let single {
+                pendingInsertion = (NSRange(location: single.range.location, length: (single.text as NSString).length), true)
+            }
+            return nil
+        }
+        if let single, single.range.length == 0 {
+            pendingInsertion = (NSRange(location: single.range.location, length: (single.text as NSString).length), true)
+            return nil
+        }
+        recordChanges(edits)
+        return false
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard isTrackingChanges, !hasMarkedText(), !isApplyingTrackedEdit else {
+            isSettingMarkedText = true
+            defer { isSettingMarkedText = false }
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            return
+        }
+        // Composing over a selection: the selection becomes a deletion first.
+        var replacing = replacementRange
+        let target = replacementRange.location == NSNotFound ? self.selectedRange() : replacementRange
+        if target.length > 0 {
+            markDeleted([target], caretAfter: true)
+            replacing = NSRange(location: NSNotFound, length: 0)
+        }
+        isSettingMarkedText = true
+        defer { isSettingMarkedText = false }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacing)
+    }
+
+    /// Marks or cleans text AppKit just inserted.
+    private func finishPendingTrackedInsertion() {
+        guard let pending = pendingInsertion else { return }
+        pendingInsertion = nil
+        guard let storage = textStorage, pending.range.length > 0, NSMaxRange(pending.range) <= storage.length else { return }
+        let range = pending.range
+        // New text belongs only to comments on both sides of it: typing at
+        // either end of a comment's text isn't part of what it's about.
+        let inherited = DocumentComment.ids(storage.attribute(.commentID, at: range.location, effectiveRange: nil))
+        if !inherited.isEmpty {
+            let before = commentIDs(at: range.location - 1), after = commentIDs(at: NSMaxRange(range))
+            let kept = inherited.filter { before.contains($0) && after.contains($0) }
+            if kept != inherited {
+                storage.beginEditing()
+                if kept.isEmpty { storage.removeAttribute(.commentID, range: range) }
+                else { storage.addAttribute(.commentID, value: kept, range: range) }
+                redraw(range)
+                storage.endEditing()
+                typingAttributes[.commentID] = kept.isEmpty ? nil : kept
+            }
+        }
+        if pending.tracked {
+            let stamp = changeStamp(.trackedInsertion, around: range)
+            storage.beginEditing()
+            storage.removeAttribute(.trackedDeletion, range: range)
+            storage.addAttribute(.trackedInsertion, value: stamp, range: range)
+            redraw(range)
+            storage.endEditing()
+        } else if !keepsIncomingMarks, TrackedChanges.contains(storage, in: range) {
+            storage.beginEditing()
+            for key in TrackedChanges.keys { storage.removeAttribute(key, range: range) }
+            redraw(range)
+            storage.endEditing()
+            typingAttributes = untracked(typingAttributes)
+        }
+    }
+
+    // MARK: Recording
+
+    /// Deletes or replaces as pending changes, one undo step for the lot.
+    private func recordChanges(_ edits: [(range: NSRange, text: String)]) {
+        let selection = selectedRange()
+        breakUndoCoalescing()
+        var caret: Int?
+        for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
+            var range = edit.range
+            if edit.text.isEmpty, edits.count == 1, selection.length == 0 {
+                range = skippingDeletedText(range, forward: selection.location == range.location)
+            }
+            guard let end = record(range, replacement: edit.text) else { continue }
+            if edit.text.isEmpty, selection.length == 0, selection.location == edit.range.location {
+                caret = end  // Forward Delete moves on past what it marked.
+            } else if edit.text.isEmpty {
+                caret = range.location  // Backspace and deleting a selection land before it.
+            } else {
+                caret = end
+            }
+        }
+        breakUndoCoalescing()
+        if let caret { setSelectedRange(NSRange(location: caret, length: 0)) }
+    }
+
+    /// Backspace or Forward Delete at text already marked deleted moves over
+    /// that run and deletes the character beyond it, as in a word processor.
+    private func skippingDeletedText(_ range: NSRange, forward: Bool) -> NSRange {
+        guard let storage = textStorage, range.length > 0, isAllDeleted(range),
+              let run = span(of: .trackedDeletion, at: forward ? range.location : NSMaxRange(range) - 1) else { return range }
+        let source = storage.string as NSString
+        if forward, NSMaxRange(run) < storage.length {
+            return source.rangeOfComposedCharacterSequence(at: NSMaxRange(run))
+        }
+        if !forward, run.location > 0 {
+            return source.rangeOfComposedCharacterSequence(at: run.location - 1)
+        }
+        return range
+    }
+
+    private func isAllDeleted(_ range: NSRange) -> Bool {
+        guard let storage = textStorage else { return false }
+        var all = true
+        storage.enumerateAttribute(.trackedDeletion, in: range) { value, _, stop in
+            if value == nil { all = false; stop.pointee = true }
+        }
+        return all
+    }
+
+    /// Replaces `range` with its text marked deleted, then `replacement` marked
+    /// inserted. Your own pending insertions are simply removed, and text
+    /// already marked deleted keeps its stamp. Returns where the edit ends.
+    @discardableResult
+    private func record(_ range: NSRange, replacement: String, attributes: [NSAttributedString.Key: Any]? = nil) -> Int? {
+        guard let storage = textStorage, NSMaxRange(range) <= storage.length else { return nil }
+        let deletion = changeStamp(.trackedDeletion, around: range)
+        let rebuilt = NSMutableAttributedString()
+        var changed = !replacement.isEmpty
+        storage.enumerateAttributes(in: range) { attributes, subrange, _ in
+            if TrackedChanges.author(of: attributes[.trackedInsertion]) == trackedAuthorName {
+                changed = true
+                return
+            }
+            let piece = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: subrange))
+            if attributes[.trackedDeletion] == nil {
+                piece.addAttribute(.trackedDeletion, value: deletion, range: NSRange(location: 0, length: piece.length))
+                changed = true
+            }
+            rebuilt.append(piece)
+        }
+        // Nothing to change: the range was all deleted already.
+        guard changed else { return NSMaxRange(range) }
+        let kept = rebuilt.length
+        if !replacement.isEmpty {
+            let base = attributes ?? (range.length > 0 ? storage.attributes(at: range.location, effectiveRange: nil) : typingAttributes)
+            var inserted = untracked(base)
+            inserted[.trackedInsertion] = changeStamp(.trackedInsertion, around: NSRange(location: range.location + kept, length: 0))
+            rebuilt.append(NSAttributedString(string: replacement, attributes: inserted))
+        }
+        isApplyingTrackedEdit = true
+        defer { isApplyingTrackedEdit = false }
+        guard super.shouldChangeText(in: range, replacementString: rebuilt.string) else { return nil }
+        storage.beginEditing()
+        storage.replaceCharacters(in: range, with: rebuilt)
+        redraw(NSRange(location: range.location, length: rebuilt.length))
+        storage.endEditing()
+        didChangeText()
+        return range.location + rebuilt.length
+    }
+
+    /// Marks `ranges` deleted, leaving the caret before them or, for typing
+    /// over a selection, after them, where the new text goes.
+    private func markDeleted(_ ranges: [NSRange], caretAfter: Bool) {
+        breakUndoCoalescing()
+        var caret: Int?
+        for range in ranges.sorted(by: { $0.location > $1.location }) {
+            guard let end = record(range, replacement: "") else { continue }
+            caret = caretAfter ? end : range.location
+        }
+        if let caret { setSelectedRange(NSRange(location: caret, length: 0)) }
+    }
+
+    /// A structural edit (tables, block formatting) made as pending changes:
+    /// the old text marked deleted, the new text inserted with its formatting.
+    private func replaceTracked(_ range: NSRange, with replacement: NSAttributedString) -> Bool {
+        guard let storage = textStorage else { return false }
+        breakUndoCoalescing()
+        var at = range.location
+        if range.length > 0 {
+            guard let end = record(range, replacement: "") else { return false }
+            at = end
+        }
+        if replacement.length > 0 {
+            let target = NSRange(location: at, length: 0)
+            isApplyingTrackedEdit = true
+            defer { isApplyingTrackedEdit = false }
+            guard super.shouldChangeText(in: target, replacementString: replacement.string) else { return false }
+            let inserted = NSMutableAttributedString(attributedString: replacement)
+            let all = NSRange(location: 0, length: inserted.length)
+            inserted.removeAttribute(.trackedDeletion, range: all)
+            inserted.addAttribute(.trackedInsertion, value: changeStamp(.trackedInsertion, around: target), range: all)
+            storage.beginEditing()
+            storage.replaceCharacters(in: target, with: inserted)
+            redraw(NSRange(location: at, length: inserted.length))
+            storage.endEditing()
+            didChangeText()
+        }
+        breakUndoCoalescing()
+        return true
+    }
+
+    // MARK: Review
+
+    /// The contiguous run carrying `key` around `index`, whatever its stamps.
+    private func span(of key: NSAttributedString.Key, at index: Int) -> NSRange? {
+        guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
+        var effective = NSRange()
+        guard storage.attribute(key, at: index, effectiveRange: &effective) != nil else { return nil }
+        var lower = effective.location, upper = NSMaxRange(effective)
+        while lower > 0, storage.attribute(key, at: lower - 1, effectiveRange: &effective) != nil { lower = effective.location }
+        while upper < storage.length, storage.attribute(key, at: upper, effectiveRange: &effective) != nil { upper = NSMaxRange(effective) }
+        return NSRange(location: lower, length: upper - lower)
+    }
+
+    /// The change a review command acts on: the selection when it holds any,
+    /// else the whole change at the caret, or the one just before it.
+    func trackedChangeRange(at selection: NSRange) -> NSRange? {
+        guard let storage = textStorage, storage.length > 0 else { return nil }
+        if selection.length > 0 {
+            return TrackedChanges.contains(storage, in: selection) ? selection : nil
+        }
+        for index in [selection.location, selection.location - 1] {
+            for key in [NSAttributedString.Key.trackedDeletion, .trackedInsertion] {
+                if let range = span(of: key, at: index) { return range }
+            }
+        }
+        return nil
+    }
+
+    var selectionInTrackedChange: Bool { trackedChangeRange(at: selectedRange()) != nil }
+
+    var hasTrackedChanges: Bool { textStorage.map { TrackedChanges.contains($0) } ?? false }
+
+    func acceptChangeAtSelection() {
+        guard let range = trackedChangeRange(at: selectedRange()) else { return }
+        resolveTrackedChanges(in: range, accept: true, name: String(localized: "Accept Change", comment: "Undo action name."))
+    }
+
+    func rejectChangeAtSelection() {
+        guard let range = trackedChangeRange(at: selectedRange()) else { return }
+        resolveTrackedChanges(in: range, accept: false, name: String(localized: "Reject Change", comment: "Undo action name."))
+    }
+
+    /// Accepts every change in `range`, or the whole document.
+    func acceptTrackedChanges(in range: NSRange? = nil) {
+        resolveTrackedChanges(in: range, accept: true, name: String(localized: "Accept All Changes", comment: "Undo action name."))
+    }
+
+    /// Rejects every change in `range`, or the whole document.
+    func rejectTrackedChanges(in range: NSRange? = nil) {
+        resolveTrackedChanges(in: range, accept: false, name: String(localized: "Reject All Changes", comment: "Undo action name."))
+    }
+
+    /// Accepting removes deleted text and keeps inserted text; rejecting does
+    /// the reverse. Text that stays is restyled as ordinary text, keeping its
+    /// own formatting and color. One undo step.
+    private func resolveTrackedChanges(in target: NSRange?, accept: Bool, name: String) {
+        guard let storage = textStorage else { return }
+        let scope = target ?? NSRange(location: 0, length: storage.length)
+        guard scope.length > 0, NSMaxRange(scope) <= storage.length else { return }
+        let removedKey: NSAttributedString.Key = accept ? .trackedDeletion : .trackedInsertion
+        let clearedKey: NSAttributedString.Key = accept ? .trackedInsertion : .trackedDeletion
+        var removed: [NSRange] = [], cleared: [NSRange] = []
+        func add(_ range: NSRange, to list: inout [NSRange]) {
+            if let last = list.last, NSMaxRange(last) == range.location {
+                list[list.count - 1].length += range.length
+            } else {
+                list.append(range)
+            }
+        }
+        storage.enumerateAttributes(in: scope) { attributes, range, _ in
+            if attributes[removedKey] != nil { add(range, to: &removed) }
+            else if attributes[clearedKey] != nil { add(range, to: &cleared) }
+        }
+        guard !removed.isEmpty || !cleared.isEmpty else { return }
+
+        isApplyingTrackedEdit = true
+        defer { isApplyingTrackedEdit = false }
+        breakUndoCoalescing()
+        undoManager?.beginUndoGrouping()
+        // Marks first: clearing them doesn't move any text.
+        for range in cleared where super.shouldChangeText(in: range, replacementString: nil) {
+            storage.beginEditing()
+            storage.removeAttribute(clearedKey, range: range)
+            redraw(range)
+            storage.endEditing()
+            didChangeText()
+        }
+        for range in removed.reversed() where super.shouldChangeText(in: range, replacementString: "") {
+            storage.deleteCharacters(in: range)
+            didChangeText()
+        }
+        undoManager?.setActionName(name)
+        undoManager?.endUndoGrouping()
+        breakUndoCoalescing()
+        typingAttributes = untracked(typingAttributes)
+        setSelectedRange(NSRange(location: min(scope.location, storage.length), length: 0))
+    }
+
+    /// Copied text for other apps reads as accepted, without comments, in ordinary decorations.
+    private func acceptedForExport(_ text: NSAttributedString) -> NSAttributedString {
+        guard TrackedChanges.contains(text) || !DocumentComment.anchors(in: text).isEmpty else { return text }
+        let accepted = NSMutableAttributedString(attributedString: TrackedChanges.accepted(text))
+        let all = NSRange(location: 0, length: accepted.length)
+        accepted.removeAttribute(.commentID, range: all)
+        document.style.restyle(accepted, in: all)
+        document.style.recolor(accepted, in: all)
+        return accepted
     }
 }

@@ -10,6 +10,7 @@ import SwiftUI
 /// The welcome window: start a manuscript or a notebook, or reopen one.
 struct EntryView: View {
     @Environment(\.newDocument) private var newDocument
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.openDocument) private var openDocument
     @Environment(\.dismissWindow) private var dismissWindow
     @AppStorage("WriterTex.welcomeMode") private var mode = AppModes.files
@@ -39,9 +40,29 @@ struct EntryView: View {
             .padding(.top, 32)
 
             if #available(macOS 27.0, *) {
-                modePicker.pickerStyle(.tabs)
+                HStack(spacing: 7) {
+                    modePicker.pickerStyle(.tabs)
+                    Button("Open Research Library", systemImage: "books.vertical") {
+                        openWindow(id: "research-library")
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .help("Open Research Library")
+                }
             } else {
-                modePicker.pickerStyle(.segmented)
+                HStack(spacing: 7) {
+                    modePicker.pickerStyle(.segmented)
+                    Button("Open Research Library", systemImage: "books.vertical") {
+                        openWindow(id: "research-library")
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .help("Open Research Library")
+                }
             }
             List(recents, id: \.self) { url in
                 Button { open(url) } label: {
@@ -63,11 +84,9 @@ struct EntryView: View {
             .overlay {
                 if recents.isEmpty {
                     ContentUnavailableView(
-                        mode == .files ? "No Recent Manuscripts" : "No Recent Notebooks",
+                        mode.emptyTitle,
                         systemImage: mode.symbol,
-                        description: Text(mode == .files
-                            ? "A manuscript is one .wrtx file that cites one .bib bibliography."
-                            : "A notebook is one .wrstatx file that carries its own CSV datasets.")
+                        description: Text(mode.description)
                     )
                 }
             }

@@ -40,10 +40,16 @@ final class FileBrowserModel {
     var pageColors: PageColors { formatting.pageColors }
     /// The paragraph styles the manuscript redefined; empty is WriterTex's own.
     var styles: DocumentStyles { formatting.styles }
+    /// Whether edits are tracked as changes; saved with the manuscript.
+    var tracksChanges: Bool { formatting.tracksChanges }
+    /// Comment threads; saved with the manuscript, anchored in its text.
+    var comments: [DocumentComment] { formatting.comments }
     /// What the manuscript saves about its look, apart from the text.
     private struct Formatting: Equatable {
         var pageColors = PageColors()
         var styles = DocumentStyles()
+        var tracksChanges = false
+        var comments: [DocumentComment] = []
     }
     private var formatting = Formatting()
     private var savedFormatting = Formatting()
@@ -102,7 +108,9 @@ final class FileBrowserModel {
         hosted = (hosted.revision + 1, data)
         savedRichData = data
         formatting = Formatting(pageColors: ManuscriptDocument.pageColors(in: data) ?? PageColors(),
-                                styles: ManuscriptDocument.styles(in: data) ?? DocumentStyles())
+                                styles: ManuscriptDocument.styles(in: data) ?? DocumentStyles(),
+                                tracksChanges: ManuscriptDocument.tracksChanges(in: data),
+                                comments: ManuscriptDocument.comments(in: data))
         savedFormatting = formatting
         formattingBeforeEdit = nil
         formattingUndoTask?.cancel()
@@ -124,6 +132,34 @@ final class FileBrowserModel {
         var changed = formatting
         changed.styles = styles
         setFormatting(changed, undoManager: undoManager, coalescing: coalescing)
+    }
+
+    /// Turns change tracking on or off. It's saved with the manuscript, so it
+    /// registers with Undo, which is also what marks the document edited.
+    func setTracksChanges(_ tracks: Bool, undoManager: UndoManager?) {
+        guard tracks != formatting.tracksChanges else { return }
+        formatting.tracksChanges = tracks
+        markPendingMarkdownEdited()
+        undoManager?.registerUndo(withTarget: self) { $0.setTracksChanges(!tracks, undoManager: undoManager) }
+        undoManager?.setActionName(String(localized: "Track Changes", comment: "Undo action name."))
+    }
+
+    /// Updates the comment threads. Rewording a comment or replying is coalesced
+    /// like a color drag, so Undo takes back one edit; resolving and reopening
+    /// are undoable too. Adding and deleting change the comment's anchor in the
+    /// text, which Undo already covers and which marks the document edited.
+    func setComments(_ comments: [DocumentComment], undoManager: UndoManager?) {
+        guard comments != formatting.comments else { return }
+        guard comments.map(\.id) == formatting.comments.map(\.id) else {
+            formatting.comments = comments
+            markPendingMarkdownEdited()
+            return
+        }
+        var changed = formatting
+        changed.comments = comments
+        // Resolving or reopening is a step of its own.
+        let resolving = comments.map(\.isResolved) != formatting.comments.map(\.isResolved)
+        setFormatting(changed, undoManager: undoManager, coalescing: !resolving)
     }
 
     private func setFormatting(_ changed: Formatting, undoManager: UndoManager?, coalescing: Bool) {
@@ -148,6 +184,20 @@ final class FileBrowserModel {
 
     private func restoreFormatting(_ restored: Formatting, undoManager: UndoManager?) {
         let current = formatting
+        var restored = restored
+        // Tracking has its own undo; a page color or style undo leaves it be.
+        restored.tracksChanges = formatting.tracksChanges
+        // Which comments exist follows their anchors in the text; this undo
+        // only brings back wording, replies and whether each was resolved.
+        let earlier = restored.comments
+        restored.comments = formatting.comments.map { comment in
+            guard let old = earlier.first(where: { $0.id == comment.id }) else { return comment }
+            var reverted = comment
+            reverted.body = old.body
+            reverted.replies = old.replies
+            reverted.isResolved = old.isResolved
+            return reverted
+        }
         formatting = restored
         markPendingMarkdownEdited()
         registerFormattingUndo(restoring: current, undoManager: undoManager)
@@ -155,7 +205,11 @@ final class FileBrowserModel {
 
     private func registerFormattingUndo(restoring restored: Formatting, undoManager: UndoManager?) {
         undoManager?.registerUndo(withTarget: self) { $0.restoreFormatting(restored, undoManager: undoManager) }
-        let name = restored.styles != formatting.styles
+        let name = restored.comments.map(\.isResolved) != formatting.comments.map(\.isResolved)
+            ? String(localized: "Resolve Comment", comment: "Undo action name.")
+            : restored.comments != formatting.comments
+            ? String(localized: "Edit Comment", comment: "Undo action name.")
+            : restored.styles != formatting.styles
             ? String(localized: "Style Change", comment: "Undo action name.")
             : String(localized: "Page Color", comment: "Undo action name.")
         undoManager?.setActionName(name)

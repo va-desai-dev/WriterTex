@@ -9,7 +9,7 @@ import Foundation
 nonisolated enum AnalysisKernel {
     /// Saved with every output. Raise it whenever the same step on the same data
     /// would print different numbers, so outputs from earlier versions say so.
-    static let version = 1
+    static let version = 3
 
     private static func leveneCaption() -> String {
         return String(localized: "Levene's test for equal variances. H₀ assumes homogeneity of variances.")
@@ -21,6 +21,7 @@ nonisolated enum AnalysisKernel {
     ) throws -> AnalysisResult {
         var notes = Self.headerNotes(for: step, in: snapshot)
         let tables: [AnalysisResultTable]
+        var pathDiagram: PathDiagramSnapshot?
 
         switch step.operation {
         case .describe(let columns):
@@ -56,6 +57,11 @@ nonisolated enum AnalysisKernel {
         case .linearRegression(let outcome, let predictors):
             tables = try Self.regress(outcome: outcome, predictors: predictors, step: step,
                                       snapshot: snapshot, missingCodes: missingCodes, notes: &notes)
+        case .pathModel(let model):
+            let fitted = try ObservedPathAnalysis.run(model, step: step, snapshot: snapshot,
+                                                       missingCodes: missingCodes, notes: &notes)
+            tables = fitted.tables
+            pathDiagram = fitted.diagram
         }
 
         return AnalysisResult(
@@ -63,7 +69,8 @@ nonisolated enum AnalysisKernel {
             title: step.title,
             tables: tables,
             notes: notes,
-            input: snapshot.inputSummary(dataset: step.dataset, scope: step.scope)
+            input: snapshot.inputSummary(dataset: step.dataset, scope: step.scope),
+            pathDiagram: pathDiagram
         )
     }
 
@@ -357,7 +364,7 @@ nonisolated enum AnalysisKernel {
 
         var testColumns = [String(localized: "Variable"), String(localized: "Variable"), "N", "r", "df", "t", "p"]
         if adjusting { testColumns.append("p (\(step.adjustment.displayName))") }
-        testColumns += ["95% CI LL", "95% CI UL"]
+        testColumns += ["\(NumericalLocalizations.ninetyFivePercent) CI LL", "\(NumericalLocalizations.ninetyFivePercent) CI UL"]
         let testRows = tests.enumerated().map { position, test -> [AnalysisCell] in
             let statistic = statistics[position]
             var row: [AnalysisCell] = [
@@ -569,7 +576,7 @@ nonisolated enum AnalysisKernel {
         }
         return [AnalysisResultTable(
             caption: String(localized: "Two-sided test of H₀: μ = \(testValue.formatted())."),
-            columns: ["N", String(localized: "Mean"), "SD", String(localized: "Mean − \(testValue.formatted())", comment: "Column header: the sample mean minus the tested value."), "t", "df", "p", "95% CI LL", "95% CI UL"],
+            columns: ["N", String(localized: "Mean"), "SD", String(localized: "Mean − \(testValue.formatted())", comment: "Column header: the sample mean minus the tested value."), "t", "df", "p", "\(NumericalLocalizations.ninetyFivePercent) CI LL", "\(NumericalLocalizations.ninetyFivePercent) CI UL"],
             rows: [[.count(sample.count), .number(test.mean), .number(test.standardDeviation),
                     .number(test.difference), .number(test.t), .count(test.degreesOfFreedom),
                     .probability(test.p), .number(test.lowerBound), .number(test.upperBound)]]
@@ -599,7 +606,7 @@ nonisolated enum AnalysisKernel {
         var tables = [Self.groupDescriptives(groups, label: group.label)]
         tables.append(AnalysisResultTable(
             caption: String(localized: "\(variance.displayName) two-sided test of H₀: μ₁ = μ₂, as \(groups[0].level) − \(groups[1].level).", comment: "%1$@ is the variance assumption; %2$@ and %3$@ are the two group levels."),
-            columns: [String(localized: "Difference", comment: "Column header: difference between the two group means."), "SE", "t", "df", "p", "95% CI LL", "95% CI UL"],
+            columns: [String(localized: "Difference", comment: "Column header: difference between the two group means."), "SE", "t", "df", "p", "\(NumericalLocalizations.ninetyFivePercent) CI LL", "\(NumericalLocalizations.ninetyFivePercent) CI UL"],
             rows: [[.number(test.difference), .number(test.standardError), .number(test.t),
                     .number(test.degreesOfFreedom), .probability(test.p),
                     .number(test.lowerBound), .number(test.upperBound)]]
@@ -641,7 +648,7 @@ nonisolated enum AnalysisKernel {
         }
         return [AnalysisResultTable(
             caption: String(localized: "Two-sided test of H₀: μ difference = 0, as \(first.label) − \(second.label)."),
-            columns: [String(localized: "Pairs", comment: "Column header: number of complete pairs."), String(localized: "Mean difference"), "SD", "SE", "t", "df", "p", "95% CI LL", "95% CI UL"],
+            columns: [String(localized: "Pairs", comment: "Column header: number of complete pairs."), String(localized: "Mean difference"), "SD", "SE", "t", "df", "p", "\(NumericalLocalizations.ninetyFivePercent) CI LL", "\(NumericalLocalizations.ninetyFivePercent) CI UL"],
             rows: [[.count(differences.count), .number(test.mean), .number(test.standardDeviation),
                     .number(test.standardError), .number(test.t), .count(test.degreesOfFreedom),
                     .probability(test.p), .number(test.lowerBound), .number(test.upperBound)]]
@@ -909,7 +916,7 @@ nonisolated enum AnalysisKernel {
         
         var coefficientColumns = [
             String(localized: "Term", comment: "Regression coefficient table: predictor name column."),
-            "B", "SE", "β", "t", "p", "95% CI LL", "95% CI UL",
+            "B", "SE", "β", "t", "p", "\(NumericalLocalizations.ninetyFivePercent) CI LL", "\(NumericalLocalizations.ninetyFivePercent) CI UL",
         ]
         let reportsInflation = model.terms.contains { $0.varianceInflation != nil }
         if reportsInflation { coefficientColumns.append("VIF") }
@@ -1282,6 +1289,7 @@ nonisolated enum Statistics {
         }
 
         let terms: [Term]
+        let coefficientCovariance: [[Double]]
         let observations: Int
         let rSquared: Double
         let adjustedRSquared: Double
@@ -1356,7 +1364,9 @@ nonisolated enum Statistics {
 
         let f = (regressionSumOfSquares / Double(numeratorDF)) / residualVariance
         return Regression(
-            terms: built, observations: observations,
+            terms: built,
+            coefficientCovariance: fit.covariance.map { $0.map { $0 * residualVariance } },
+            observations: observations,
             rSquared: regressionSumOfSquares / totalSumOfSquares,
             adjustedRSquared: 1 - (residualSumOfSquares / Double(denominatorDF))
                 / (totalSumOfSquares / Double(observations - 1)),

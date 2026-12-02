@@ -16,7 +16,10 @@ struct ManuscriptWindow: View {
         // The placeholder is there to appear: an empty view never does, so
         // the session would never be made.
         ZStack {
-            if let session { ManuscriptWorkspaceView(session: session) } else { Color.clear }
+            if let session {
+                ManuscriptWorkspaceView(session: session)
+                    .modifier(BibLibraryChooser(library: session.bibliography))
+            } else { Color.clear }
         }
         .onAppear { if session == nil { session = ManuscriptSession(file: file, fileURL: fileURL) } }
         .onChange(of: fileURL) { session?.fileMoved(to: fileURL) }
@@ -78,6 +81,7 @@ struct ManuscriptWorkspaceView: View {
     var outputDirectory: (@MainActor @Sendable () async throws -> URL)? = nil
 
     @State private var headings: [DecodedHeading] = []
+    @State private var showsPathMaker = false
 
     var body: some View {
         CanvasView(toolbarID: "manuscript-toolbar", showsInspector: $showsInspector) {
@@ -136,7 +140,7 @@ struct ManuscriptWorkspaceView: View {
                 undoManager: undoManager, editor: editorSession
             )
         } editorToolbar: {
-            RTFToolbar(session: editorSession)
+            RTFToolbar(session: editorSession, showsPathMaker: $showsPathMaker)
         } exportControl: {
             Button { showsExport = true } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
@@ -188,8 +192,15 @@ struct ManuscriptWorkspaceView: View {
             )
             .background(AppTheme.shared.windowBackground)
         }
+        .sheet(isPresented: $showsPathMaker) {
+            PathDiagramEditorView() { image in
+                editorSession.insertFigure(image: image, alt: "Path model")
+            }
+            .presentationBackground(AppTheme.shared.paneBackground)
+        }
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             session.file.undoManager = undoManager
+            session.bibliography.undoManager = undoManager
         }
         .task(id: session.editor.selectedFile) {
             await monitor.sample(model: session.editor, file: session.editor.selectedFile)

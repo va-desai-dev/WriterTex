@@ -237,6 +237,9 @@ struct TextZoomer: View {
 struct RTFToolbar: CustomizableToolbarContent {
     let session: EditorSession
     private let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen, medium: .editor)
+    @Binding var showsPathMaker: Bool
+    @State private var confirmsDeleteAll = false
+
 
     private func blockQuoteBarImage() -> NSImage {
         let size = NSSize(width: 6, height: 14)
@@ -451,6 +454,58 @@ struct RTFToolbar: CustomizableToolbarContent {
                 .disabled(!session.canInsertTable)
                 .help("Insert Figure")
             }
+            ToolbarItem(id: "make-path") {
+                Button {
+                    showsPathMaker = true
+                } label: {
+                    Label("Draw Path Figure", systemImage: "point.3.filled.connected.trianglepath.dotted")
+                }
+                .disabled(!session.canInsertTable)
+            }
+        }
+        ToolbarItem(id: "track-changes") {
+            ControlGroup {
+                Toggle(isOn: Bindable(session).isTrackingChanges) {
+                    Label(session.isTrackingChanges ? "Edit Mode" : "Review Mode", systemImage: session.isTrackingChanges ? "pencil.line" : "bubble.and.pencil.rtl")
+                }
+                .tint(session.isTrackingChanges ? .blue : .secondary)
+                .help("Track Changes")
+
+                Menu {
+                    Button("Accept Change at Cursor") {
+                        session.acceptCurrentChange()
+                    }
+                    .disabled(!session.selectionInTrackedChange)
+                    Button("Reject Change at Cursor") {
+                        session.rejectCurrentChange()
+                    }
+                    .disabled(!session.selectionInTrackedChange)
+                    Divider()
+                    Button("Accept All Changes") {
+                        session.acceptAllChanges()
+                    }
+                    .disabled(!session.hasTrackedChanges)
+                    Button("Reject All Changes", role: .destructive) {
+                        session.rejectAllChanges()
+                    }
+                    .disabled(!session.hasTrackedChanges)
+                    Divider()
+                    Button("Accept All and Stop Tracking") {
+                        session.acceptAllChanges()
+                        session.isTrackingChanges = false
+                    }
+                    .disabled(!session.hasTrackedChanges)
+                    Button("Reject All and Stop Tracking", role: .destructive) {
+                        session.rejectAllChanges()
+                        session.isTrackingChanges = false
+                    }
+                    .disabled(!session.hasTrackedChanges)
+                } label: {
+                    Label("Review Changes", systemImage: "checkmark.circle")
+                }
+                .help("Accept or reject tracked edits")
+            }
+            .controlGroupStyle(.navigation)
         }
     }
 
@@ -474,7 +529,7 @@ struct EditorDocumentTitle: View {
     let model: FileBrowserModel
 
     var body: some View {
-        Text(model.selectedFile?.deletingPathExtension().lastPathComponent ?? "Untitled")
+        Text(model.selectedFile?.deletingPathExtension().lastPathComponent ?? String(localized: "Untitled"))
             .lineLimit(1)
         if let saveError = model.saveError {
             Text(saveError)

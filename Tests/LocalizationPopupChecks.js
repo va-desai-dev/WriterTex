@@ -7,7 +7,10 @@ const resources = path.join(__dirname, '../WriterTexCiteTex/Resources');
 const script = fs.readFileSync(path.join(resources, 'popup.js'), 'utf8');
 
 (async () => {
-    for (const locale of ['en', 'de', 'fr']) {
+    const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '../Localizable.xcstrings'), 'utf8'));
+    const locales = [...new Set(Object.values(catalog.strings).flatMap(entry => Object.keys(entry.localizations || {})))];
+    for (const language of locales) {
+        const locale = language === 'zh-Hans' ? 'zh_CN' : language;
         const messages = JSON.parse(fs.readFileSync(path.join(resources, '_locales', locale, 'messages.json')));
         for (const scenario of ['saved', 'save_failed', 'no_metadata', 'inaccessible_tab', 'unreadable_page']) {
             let click;
@@ -39,5 +42,5 @@ const script = fs.readFileSync(path.join(resources, 'popup.js'), 'utf8');
             assert.equal(button.disabled, false);
         }
     }
-    console.log('Popup localization: 15 scenarios passed across en/de/fr.');
+    console.log(`Popup localization: ${locales.length * 5} scenarios passed across ${locales.length} languages.`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

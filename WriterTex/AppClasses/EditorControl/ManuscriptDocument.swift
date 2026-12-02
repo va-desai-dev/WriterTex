@@ -27,6 +27,13 @@ nonisolated struct ManuscriptDocument: Codable {
         /// The color the author chose, as a `#RRGGBBAA` code. Absent for the role's own and in older files.
         var color: String? = nil
         var highlightColor: String? = nil
+        var trackedInsertion: String? = nil
+        var trackedDeletion: String? = nil
+        /// The comments the run is anchored to, oldest first. Absent in older files.
+        var comments: [String]? = nil
+        /// One comment, as the first files with comments stored it; read, never written.
+        var comment: String? = nil
+        var commentIDs: [String] { comments ?? comment.map { [$0] } ?? [] }
     }
 
     struct Block: Codable {
@@ -45,6 +52,10 @@ nonisolated struct ManuscriptDocument: Codable {
     var page: PageColors? = nil
     /// Absent in files written before manuscripts redefined their own styles.
     var styles: DocumentStyles? = nil
+    /// Whether edits are tracked as changes. Absent (off) in older files.
+    var tracksChanges: Bool? = nil
+    /// Comment threads; runs carry their anchors. Absent in older files.
+    var comments: [DocumentComment]? = nil
 
     /// The bibliography a saved manuscript links to, without decoding its text.
     static func bibliography(in data: Data) -> BibliographyLink? {
@@ -61,13 +72,27 @@ nonisolated struct ManuscriptDocument: Codable {
         metadata(in: data)?.styles
     }
 
+    /// Whether a saved manuscript tracks changes, without decoding its text.
+    static func tracksChanges(in data: Data) -> Bool {
+        metadata(in: data)?.tracksChanges ?? false
+    }
+
+    /// A saved manuscript's comment threads, without decoding its text.
+    static func comments(in data: Data) -> [DocumentComment] {
+        metadata(in: data)?.comments ?? []
+    }
+
     /// `data`, an encoded manuscript, linked to `bibliography` and drawn in
     /// `page` and `styles` instead. Defaults are left out of the file.
-    static func linking(_ data: Data, to bibliography: BibliographyLink?, page: PageColors, styles: DocumentStyles) throws -> Data {
+    static func linking(_ data: Data, to bibliography: BibliographyLink?, page: PageColors, styles: DocumentStyles,
+                        tracksChanges: Bool = false, comments: [DocumentComment] = []) throws -> Data {
         var saved = try PropertyListDecoder().decode(Self.self, from: data)
         saved.bibliography = bibliography
         saved.page = page.isEmpty ? nil : page
         saved.styles = styles.isEmpty ? nil : styles
+        saved.tracksChanges = tracksChanges ? true : nil
+        let kept = DocumentComment.saved(comments, anchored: Set(saved.runs.flatMap(\.commentIDs)))
+        saved.comments = kept.isEmpty ? nil : kept
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return try encoder.encode(saved)
@@ -83,6 +108,8 @@ nonisolated struct ManuscriptDocument: Codable {
         let bibliography: BibliographyLink?
         let page: PageColors?
         let styles: DocumentStyles?
+        let tracksChanges: Bool?
+        let comments: [DocumentComment]?
     }
 
     /// WriterTex rich text on a pasteboard: an encoded manuscript, so styles,
@@ -172,17 +199,23 @@ nonisolated struct ManuscriptDocument: Codable {
                 blocks.append(Block(kind: kind, language: (block as? MarkdownCodeBlock)?.language))
                 return blocks.count - 1
             } ?? []
-            runs.append(Run(location: range.location, length: range.length,
-                            heading: attributes[.markdownHeading] as? Int,
-                            inline: attributes[.markdownInline] as? Int,
-                            span: attributes[.markdownSpan] as? String, blocks: ids, lists: listIDs,
-                            attachmentBounds: attachment?.bounds, link: Self.storedLink(attributes[.link]),
-                            capitalization: (attributes[.manuscriptCapitalization] as? String).flatMap(ManuscriptStyle.Capitalization.init(rawValue:)),
-                            font: attributes[.manuscriptFont] as? String,
-                            fontSize: attributes[.manuscriptFontSize] as? CGFloat,
-                            alignment: attributes[.manuscriptAlignment] as? Int,
-                            color: attributes[.manuscriptColor] as? String,
-                            highlightColor: attributes[.manuscriptHighlightColor] as? String))
+            runs.append(
+                Run(location: range.location, length: range.length,
+                    heading: attributes[.markdownHeading] as? Int,
+                    inline: attributes[.markdownInline] as? Int,
+                    span: attributes[.markdownSpan] as? String, blocks: ids, lists: listIDs,
+                    attachmentBounds: attachment?.bounds, link: Self.storedLink(attributes[.link]),
+                    capitalization: (attributes[.manuscriptCapitalization] as? String).flatMap(ManuscriptStyle.Capitalization.init(rawValue:)),
+                    font: attributes[.manuscriptFont] as? String,
+                    fontSize: attributes[.manuscriptFontSize] as? CGFloat,
+                    alignment: attributes[.manuscriptAlignment] as? Int,
+                    color: attributes[.manuscriptColor] as? String,
+                    highlightColor: attributes[.manuscriptHighlightColor] as? String,
+                    trackedInsertion: attributes[.trackedInsertion] as? String,
+                    trackedDeletion: attributes[.trackedDeletion] as? String,
+                    comments: Optional(DocumentComment.ids(attributes[.commentID])).flatMap { $0.isEmpty ? nil : $0 }
+                   )
+            )
         }
         let data = try native.data(from: NSRange(location: 0, length: native.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
         let encoder = PropertyListEncoder()
@@ -233,6 +266,10 @@ nonisolated struct ManuscriptDocument: Codable {
             if let size = run.fontSize { text.addAttribute(.manuscriptFontSize, value: size, range: range) }
             if let font = run.font { text.addAttribute(.manuscriptFont, value: font, range: range) }
             if let color = run.color { text.addAttribute(.manuscriptColor, value: color, range: range) }
+            // The style sheet draws pending changes; only their stamps are stored.
+            if let stamp = run.trackedInsertion { text.addAttribute(.trackedInsertion, value: stamp, range: range) }
+            if let stamp = run.trackedDeletion { text.addAttribute(.trackedDeletion, value: stamp, range: range) }
+            if !run.commentIDs.isEmpty { text.addAttribute(.commentID, value: run.commentIDs, range: range) }
             if let color = run.highlightColor { text.addAttribute(.manuscriptHighlightColor, value: color, range: range) }
             text.enumerateAttribute(.attachment, in: range) { value, subrange, _ in
                 guard let attachment = value as? NSTextAttachment else { return }

@@ -57,22 +57,16 @@ nonisolated enum NotebookReport {
     }
 
     private static func inputLine(_ step: AnalysisStep, _ input: AnalysisInputSummary) -> String {
-        let mPolicy = step.missing
-        let mLabel = mPolicy.rawValue
         let scope = input.scope
         let s = scope.label
         let fullScope = scope == .allRows
         let d = input.datasetLabel
-        let mText = switch mPolicy {
-            case .fail: "\(mLabel)"
-            case .listwise, .pairwise: "\(mLabel) Deletion"
-        }
-        let m = "Missing Policy: \(mText)"
+        let m = String(localized: "Missing Policy: \(step.missing.displayName)")
         let t = "\(input.capturedAt.formatted(date: .numeric, time: .standard))"
         if fullScope {
-            return "Data: \(d) | \(input.rowCount) Total Rows | \(m) | \(t)"
+            return String(localized: "Data: \(d) | \(input.rowCount) Total Rows | \(m) | \(t)")
         } else {
-            return "Data: \(d) | \(input.rowCount) Rows (\(s)) | \(m) | \(t)"
+            return String(localized: "Data: \(d) | \(input.rowCount) Rows (\(s)) | \(m) | \(t)")
         }
     }
 
@@ -82,19 +76,19 @@ nonisolated enum NotebookReport {
         failures: [UUID: String],
         missingCodes: [String]
     ) -> String {
-        var output = "# Analysis notebook\n\n"
-        output += "Exported \(Date().formatted(date: .abbreviated, time: .shortened)).\n"
+        var output = "# " + String(localized: "Analysis Notebook") + "\n\n"
+        output += String(localized: "Exported \(Date().formatted(date: .abbreviated, time: .shortened)).") + "\n"
         output += missingCodes.isEmpty
-            ? "Blank cells count as missing; nothing else does.\n"
-            : "Missing codes: \(missingCodes.map { "`\($0)`" }.joined(separator: ", ")).\n"
+            ? String(localized: "Only empty cells were set as missing data.") + "\n"
+            : String(localized: "Missing codes: \(missingCodes.map { "`\($0)`" }.joined(separator: ", ")).") + "\n"
         for (position, step) in steps.enumerated() {
             output += "\n## \(position + 1). \(step.title)\n\n"
             if let failure = failures[step.id] {
-                output += "> Did not run: \(failure)\n"
+                output += "> " + String(localized: "Did Not Run: \(failure)") + "\n"
                 continue
             }
             guard let result = results[step.id] else {
-                output += "> Not Run.\n"
+                output += "> " + String(localized: "Not Run.") + "\n"
                 continue
             }
             let input = result.input

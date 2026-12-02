@@ -46,6 +46,7 @@ public struct AppVersion {
 
 @main
 struct WriterTexApp: App {
+    @NSApplicationDelegateAdaptor(WriterTexAppDelegate.self) private var appDelegate
     @State private var citeTex = CiteTexTargets.shared
     @Environment(\.openWindow) private var openWindow
     @StateObject private var sessionManager = WorkspaceSessionManager()
@@ -54,6 +55,7 @@ struct WriterTexApp: App {
 
     init() {
         AppDefaults.register()
+        _ = BibLibraryStore.shared
     }
 
     var body: some Scene {
@@ -74,6 +76,7 @@ struct WriterTexApp: App {
             // whenever the key window changes, rebuilding windows mid-open.
             ManuscriptCommands()
             NotebookCommands()
+            ResearchLibraryCommands()
             // View ▸ Show/Hide Sidebar (⌃⌘S) and Inspector (⌃⌘I), handled
             // natively by NavigationSplitView and `.inspector`.
             SidebarCommands()
@@ -102,6 +105,13 @@ struct WriterTexApp: App {
                 .focusedSceneValue(\.workspaceType, .notebook)
         }
         .defaultSize(width: 1100, height: 720)
+        WindowGroup("Research Library", id: "research-library") {
+            ResearchLibraryWindow()
+                .tint(Color.accentColor)
+                .frame(minHeight: 420)
+                .focusedSceneValue(\.workspaceType, .biblibrary)
+        }
+        .defaultSize(width: 1100, height: 720)
         MenuBarExtra("CiteTex", systemImage: "safari", isInserted: .constant(!citeTex.targets.isEmpty)) {
             CiteTexMenu(targets: citeTex)
         }
@@ -114,24 +124,6 @@ struct WriterTexApp: App {
         .persistentSystemOverlays(.automatic)
         .restorationBehavior(.disabled)
         .windowResizability(.contentSize)
-
-        Window("Citation Library", id: "bib-library") {
-            if let library = sessionManager.activeLibrary {
-                BibliographyCanvas(library: library)
-                    .tint(Color.accentColor)
-                    .focusedSceneValue(\.workspaceType, .biblibrary)
-                    .frame(minWidth: 750, minHeight: 420)
-            } else {
-                ContentUnavailableView(
-                    "No Active Manuscript",
-                    systemImage: "books.vertical",
-                    description: Text("Open or focus a manuscript to view its bibliography.")
-                )
-                .frame(minWidth: 750, minHeight: 420)
-                .containerBackground(AppTheme.shared.paneBackground, for: .window)
-            }
-        }
-        .defaultSize(width: 900, height: 720)
 
         // Standard titlebar on purpose: `.hiddenTitleBar` makes the content view
         // full-size, which slides the panes' NSScrollViews under the titlebar and
@@ -178,7 +170,7 @@ private struct NotebookCommands: Commands {
     }
 
     @ViewBuilder
-    private func combineMenu(_ families: [AnalysisOperationKind.Family], title: String, symbol: String) -> some View {
+    private func combineMenu(_ families: [AnalysisOperationKind.Family], title: LocalizedStringKey, symbol: String) -> some View {
         Menu {
             ForEach(families, id: \.self) { family in
                 ForEach(family.kinds) { kind in
@@ -248,17 +240,12 @@ private struct ManuscriptCommands: Commands {
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(showsExport == nil)
             }
-            CommandGroup(after: .newItem) {
-                Button("Open Current Citation Library") {
-                    openWindow(id: "bib-library")
-                }
-                .disabled(session?.bibliography == nil)
-            }
-            CommandGroup(after: .pasteboard) {
+            CommandGroup(after: .textEditing) {
                 Button("Insert Citation…") { session?.insertCitation() }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(session?.hasManuscriptEditor != true)
-                Divider()
+            }
+            CommandGroup(after: .pasteboard) {
                 Button {
                     session?.promptInsertFigure()
                 } label: {
@@ -429,5 +416,34 @@ private struct NewDocumentCommands: View {
         .keyboardShortcut("n", modifiers: .command)
         Button(LocalizedStringResource(stringLiteral:"New Analysis Notebook")) { AppModes.notebook.makeNew(with: newDocument) }
             .keyboardShortcut("n", modifiers: [.command, .option])
+        Button("Research Library") { openWindow(id: "research-library") }
+    }
+}
+
+private struct ResearchLibraryCommands: Commands {
+    @FocusedValue(\.researchLibrary) private var workspace
+    @Bindable private var styles = CitationStyleLibrary.shared
+
+    var body: some Commands {
+        if let workspace {
+            CommandGroup(after: .importExport) {
+                Button("Import .bib Files…", action: workspace.chooseBibliographies)
+                    .keyboardShortcut("i", modifiers: [.option, .command])
+                Button("Export Selected .bib…", action: workspace.exportSelection)
+                    .disabled(workspace.selection == nil)
+            }
+            CommandMenu("Citations") {
+                Picker("Citation Style", selection: $styles.selectedID) {
+                    ForEach(styles.styles) { style in
+                        Text(style.title).tag(style.id)
+                    }
+                    Divider()
+                }
+                .pickerStyle(.inline)
+                Button("Get Styles…") {
+                    workspace.isStylesSheetOpen = true
+                }
+            }
+        }
     }
 }

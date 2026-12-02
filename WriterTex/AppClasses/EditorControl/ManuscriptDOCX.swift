@@ -6,13 +6,18 @@ import AppKit
 /// figures are embedded pictures, and the export sheet's header and
 /// footer carry live PAGE/NUMPAGES fields.
 @MainActor enum ManuscriptDOCX {
+    /// Open `comments` become Word comments on the text they're anchored to;
+    /// resolved ones stay behind, as Word hides them anyway.
     static func render(_ source: NSAttributedString, baseURL: URL?, title: String, settings: ManuscriptExportSettings,
-                       citations: ManuscriptCitationSource?) -> (data: Data, missing: [String]) {
+                       citations: ManuscriptCitationSource?, comments: [DocumentComment] = []) -> (data: Data, missing: [String]) {
         var result = (Data(), [String]())
         NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
             let style = MarkdownStyleSheet.export(settings.style)
-            let (text, missing) = ManuscriptPDF.manuscriptText(source, baseURL: baseURL, style: style, settings: settings, citations: citations)
+            // Pending changes become Word revisions, for the reader to accept or reject.
+            let (text, missing) = ManuscriptPDF.manuscriptText(source, baseURL: baseURL, style: style, settings: settings,
+                                                               citations: citations, keepsTrackedChanges: true)
             var writer = Writer(text: text, baseURL: baseURL, settings: settings, title: title)
+            writer.comments = comments.filter { !$0.isResolved }
             result = (writer.package(), missing)
         }
         return result
@@ -30,6 +35,12 @@ import AppKit
         var pictures = 0
         /// One Word list per top-level list, with each depth's kind and first number.
         var lists: [ObjectIdentifier: (id: Int, levels: [Int: (kind: MarkdownListKind, start: Int)])] = [:]
+        /// Word numbers each revision mark.
+        var revisions = 0
+        /// Threads to export, the Word number of each one written so far, and the one whose range is open.
+        var comments: [DocumentComment] = []
+        var commentNumbers: [String: Int] = [:]
+        var openComments: [String] = []
 
         init(text: NSAttributedString, baseURL: URL?, settings: ManuscriptExportSettings, title: String) {
             self.text = text
@@ -42,6 +53,7 @@ import AppKit
 
         mutating func package() -> Data {
             let body = document()
+            let exported = comments.filter { commentNumbers[$0.id] != nil }
             let hasHeader = ![settings.header.left, settings.header.center, settings.header.right].allSatisfy(\.isEmpty)
             let hasFooter = ![settings.footer.left, settings.footer.center, settings.footer.right].allSatisfy(\.isEmpty)
             var zip = StoredZip()
@@ -49,6 +61,7 @@ import AppKit
                              ("/word/numbering.xml", "wordprocessingml.numbering")]
             if hasHeader { overrides.append(("/word/header1.xml", "wordprocessingml.header")) }
             if hasFooter { overrides.append(("/word/footer1.xml", "wordprocessingml.footer")) }
+            if !exported.isEmpty { overrides.append(("/word/comments.xml", "wordprocessingml.comments")) }
             zip.add("[Content_Types].xml", Self.xml("""
                 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\
                 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\
@@ -73,6 +86,7 @@ import AppKit
             var parts = [("rIdStyles", "styles", "styles.xml"), ("rIdNumbering", "numbering", "numbering.xml")]
             if hasHeader { parts.append(("rIdHeader", "header", "header1.xml")) }
             if hasFooter { parts.append(("rIdFooter", "footer", "footer1.xml")) }
+            if !exported.isEmpty { parts.append(("rIdComments", "comments", "comments.xml")) }
             zip.add("word/_rels/document.xml.rels", Self.xml("""
                 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
                 \(parts.map { "<Relationship Id=\"\($0.0)\" Type=\"\(officeRelationships)\($0.1)\" Target=\"\($0.2)\"/>" }.joined())\
@@ -91,6 +105,7 @@ import AppKit
             zip.add("word/numbering.xml", Self.xml(numbering()))
             if hasHeader { zip.add("word/header1.xml", Self.xml("<w:hdr \(Self.namespaces)>\(furniture(settings.header))</w:hdr>")) }
             if hasFooter { zip.add("word/footer1.xml", Self.xml("<w:ftr \(Self.namespaces)>\(furniture(settings.footer))</w:ftr>")) }
+            if !exported.isEmpty { zip.add("word/comments.xml", Self.xml(commentsPart(exported))) }
             for item in media { zip.add("word/media/" + item.name, item.data) }
             return zip.data
         }
@@ -259,6 +274,7 @@ import AppKit
         mutating func runs(_ range: NSRange, bold: Bool = false) -> String {
             var output = "", openLink: String?
             text.enumerateAttributes(in: range) { attributes, subrange, _ in
+                output += commentMarks(entering: DocumentComment.ids(attributes[.commentID]))
                 let link = attributes[.link].map { ($0 as? URL)?.absoluteString ?? "\($0)" }
                 if link != openLink {
                     if openLink != nil { output += "</w:hyperlink>" }
@@ -269,8 +285,20 @@ import AppKit
                     }
                     openLink = link
                 }
+                // A pending change wraps its run as a Word revision: w:ins, or w:del with w:delText.
+                let inserted = attributes[.trackedInsertion] as? String
+                let deleted = attributes[.trackedDeletion] as? String
+                var close = ""
+                if let stamp = inserted {
+                    output += revision("ins", stamp)
+                    close = "</w:ins>"
+                }
+                if let stamp = deleted {
+                    output += revision("del", stamp)
+                    close = "</w:del>" + close
+                }
                 if let attachment = attributes[.attachment] as? NSTextAttachment {
-                    output += picture(attachment, span: attributes[.markdownSpan] as? String)
+                    output += picture(attachment, span: attributes[.markdownSpan] as? String) + close
                     return
                 }
                 let inline = MarkdownInlineStyle(attributes)
@@ -308,17 +336,67 @@ import AppKit
                 if format.contains(.superscript) || inline.contains(.superScript) { properties += #"<w:vertAlign w:val="superscript"/>"# }
                 else if format.contains(.subscript) || inline.contains(.subScript) { properties += #"<w:vertAlign w:val="subscript"/>"# }
                 let piece = (text.string as NSString).substring(with: subrange)
-                output += "<w:r>" + (properties.isEmpty ? "" : "<w:rPr>\(properties)</w:rPr>") + Self.textElements(piece) + "</w:r>"
+                output += "<w:r>" + (properties.isEmpty ? "" : "<w:rPr>\(properties)</w:rPr>")
+                    + Self.textElements(piece, deleted: deleted != nil) + "</w:r>" + close
             }
             if openLink != nil { output += "</w:hyperlink>" }
+            // A comment ending with this paragraph closes inside it; one that runs on stays open.
+            let next = NSMaxRange(range) < text.length ? DocumentComment.ids(text.attribute(.commentID, at: NSMaxRange(range), effectiveRange: nil)) : []
+            output += commentMarks(entering: openComments.filter(next.contains))
             return output
         }
 
+        /// Range marks where the text moves into or out of comments' anchors;
+        /// Word's ranges may overlap. Word takes one range per comment, so a
+        /// thread anchored in pieces is marked on its first piece.
+        mutating func commentMarks(entering ids: [String]) -> String {
+            var output = ""
+            for open in openComments where !ids.contains(open) {
+                guard let number = commentNumbers[open] else { continue }
+                output += "<w:commentRangeEnd w:id=\"\(number)\"/><w:r><w:commentReference w:id=\"\(number)\"/></w:r>"
+            }
+            openComments = openComments.filter(ids.contains)
+            for id in ids where !openComments.contains(id) && commentNumbers[id] == nil && comments.contains(where: { $0.id == id }) {
+                let number = commentNumbers.count
+                commentNumbers[id] = number
+                output += "<w:commentRangeStart w:id=\"\(number)\"/>"
+                openComments.append(id)
+            }
+            return output
+        }
+
+        /// word/comments.xml: each thread's text, then its replies, signed.
+        func commentsPart(_ threads: [DocumentComment]) -> String {
+            let dates = ISO8601DateFormatter()
+            func paragraph(_ text: String, author: String? = nil) -> String {
+                let signed = author.map { "<w:r><w:rPr><w:b/></w:rPr>\(Self.textElements($0 + ": "))</w:r>" } ?? ""
+                return "<w:p>\(signed)\(Self.textRun(text))</w:p>"
+            }
+            let entries = threads.compactMap { thread -> String? in
+                guard let number = commentNumbers[thread.id] else { return nil }
+                let author = Self.escape(thread.author)
+                let initials = Self.escape(String(thread.author.split(separator: " ").compactMap(\.first)))
+                return "<w:comment w:id=\"\(number)\" w:author=\"\(author)\" w:date=\"\(dates.string(from: thread.createdAt))\" w:initials=\"\(initials)\">"
+                    + paragraph(thread.body) + thread.replies.map { paragraph($0.body, author: $0.author) }.joined() + "</w:comment>"
+            }
+            return "<w:comments \(Self.namespaces)>\(entries.joined())</w:comments>"
+        }
+
+        /// The opening tag of a revision mark, from a `TrackedChanges` stamp.
+        mutating func revision(_ kind: String, _ stamp: String) -> String {
+            revisions += 1
+            let author = Self.escape(TrackedChanges.author(of: stamp) ?? "WriterTex")
+            let date = TrackedChanges.date(of: stamp).map { " w:date=\"\(ISO8601DateFormatter().string(from: $0))\"" } ?? ""
+            return "<w:\(kind) w:id=\"\(revisions)\" w:author=\"\(author)\"\(date)>"
+        }
+
         /// Text as Word elements: tabs and line breaks are elements of their own.
-        static func textElements(_ piece: String) -> String {
+        /// Deleted text is `w:delText`, which Word requires inside `w:del`.
+        static func textElements(_ piece: String, deleted: Bool = false) -> String {
             var output = "", current = ""
+            let element = deleted ? "w:delText" : "w:t"
             func flush() {
-                if !current.isEmpty { output += "<w:t xml:space=\"preserve\">\(escape(current))</w:t>" }
+                if !current.isEmpty { output += "<\(element) xml:space=\"preserve\">\(escape(current))</\(element)>" }
                 current = ""
             }
             for character in piece {

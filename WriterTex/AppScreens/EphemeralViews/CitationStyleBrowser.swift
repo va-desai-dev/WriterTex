@@ -29,7 +29,6 @@ struct CitationStyleBrowser: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
             List {
                 Section("Installed") {
                     ForEach(library.styles) { style in
@@ -53,7 +52,7 @@ struct CitationStyleBrowser: View {
                     }
                 } header: {
                     HStack {
-                        Text(library.catalog.map { "Available (\($0.count))" } ?? "Available")
+                        Text(library.catalog.map { String(localized: "Available (\($0.count))") } ?? String(localized: "Available"))
                         Spacer()
                         Group {
                             if library.catalog == nil, !isLoading {
@@ -100,16 +99,13 @@ struct CitationStyleBrowser: View {
                 }
             }
             .scrollContentBackground(.hidden)
-        }
-        .frame(width: 560, height: 620)
-        .background(AppTheme.shared.windowBackground)
-        .task { await loadCatalog(refresh: false) }
-        .fileImporter(isPresented: $importsFile, allowedContentTypes: [UTType(filenameExtension: "csl") ?? .xml, .xml]) { result in
-            guard case .success(let url) = result else { return }
-            Task {
-                do { selection = try await library.install(contentsOf: url).id } catch { self.error = error.localizedDescription }
+            .task { await loadCatalog(refresh: false) }
+            .fileImporter(isPresented: $importsFile, allowedContentTypes: [UTType(filenameExtension: "csl") ?? .xml, .xml]) { result in
+                guard case .success(let url) = result else { return }
+                Task {
+                    do { selection = try await library.install(contentsOf: url).id } catch { self.error = error.localizedDescription }
+                }
             }
-        }
     }
 
     private func installedRow(_ style: CitationStyleLibrary.Style) -> some View {
@@ -121,7 +117,7 @@ struct CitationStyleBrowser: View {
                     .foregroundStyle(selection == style.id ? Color.accentColor : Color.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(style.title)
-                    Text(style.isBundled ? "Built in" : style.parentID.map { "Based on \($0)" } ?? style.id)
+                    Text(style.isBundled ? String(localized: "Built in") : style.parentID.map { String(localized: "Based on \($0)") } ?? style.id)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -143,7 +139,7 @@ struct CitationStyleBrowser: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.name)
-                Text(entry.isDependent ? "\(entry.id) · journal" : entry.id)
+                Text(entry.isDependent ? String(localized: "\(entry.id) · journal") : entry.id)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
