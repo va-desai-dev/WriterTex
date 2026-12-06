@@ -414,6 +414,8 @@ nonisolated struct AnalysisNotebookFile: Codable, Hashable, Sendable {
     /// Variable types by dataset file name, then column position. CSV carries
     /// no types, so these are hints kept beside it; the cells are never converted.
     var columnTypes: [String: [Int: CSVArrangement.VariableFlag]] = [:]
+    /// Who made and saved the notebook. Absent in older notebooks.
+    var provenance: DocumentProvenance? = nil
 
 
     func validate() throws {
@@ -439,12 +441,14 @@ nonisolated struct AnalysisNotebookFile: Codable, Hashable, Sendable {
 
 nonisolated extension AnalysisNotebookFile {
     /// In an extension so the memberwise initializer survives. Notebooks saved
-    /// before variable types existed have no `columnTypes` key.
+    /// before variable types existed have no `columnTypes` key, and those
+    /// saved before provenance no `provenance`.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.version = try values.decode(Int.self, forKey: .version)
         self.missingCodes = try values.decode([String].self, forKey: .missingCodes)
         self.steps = try values.decode([AnalysisStep].self, forKey: .steps)
         self.columnTypes = try values.decodeIfPresent([String: [Int: CSVArrangement.VariableFlag]].self, forKey: .columnTypes) ?? [:]
+        self.provenance = try values.decodeIfPresent(DocumentProvenance.self, forKey: .provenance)
     }
 }

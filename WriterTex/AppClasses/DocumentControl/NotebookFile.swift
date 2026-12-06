@@ -110,7 +110,11 @@ final class NotebookFile: ReferenceFileDocument {
         package = try NotebookPackage(configuration.file)
     }
 
-    func snapshot(contentType: UTType) throws -> NotebookPackage { package }
+    /// Restamps who saved the notebook, kept so its author and creation date persist.
+    func snapshot(contentType: UTType) throws -> NotebookPackage {
+        package.notebook.provenance = .stamped(package.notebook.provenance, by: commentAuthorName())
+        return package
+    }
 
     nonisolated func fileWrapper(snapshot: NotebookPackage, configuration: WriteConfiguration) throws -> FileWrapper {
         try snapshot.fileWrapper(reusing: configuration.existingFile)

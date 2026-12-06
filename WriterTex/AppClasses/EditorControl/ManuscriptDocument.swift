@@ -56,6 +56,8 @@ nonisolated struct ManuscriptDocument: Codable {
     var tracksChanges: Bool? = nil
     /// Comment threads; runs carry their anchors. Absent in older files.
     var comments: [DocumentComment]? = nil
+    /// Who made and saved the file. Absent in older files.
+    var provenance: DocumentProvenance? = nil
 
     /// The bibliography a saved manuscript links to, without decoding its text.
     static func bibliography(in data: Data) -> BibliographyLink? {
@@ -82,10 +84,16 @@ nonisolated struct ManuscriptDocument: Codable {
         metadata(in: data)?.comments ?? []
     }
 
+    /// Who made and saved a saved manuscript, without decoding its text.
+    static func provenance(in data: Data) -> DocumentProvenance? {
+        metadata(in: data)?.provenance
+    }
+
     /// `data`, an encoded manuscript, linked to `bibliography` and drawn in
     /// `page` and `styles` instead. Defaults are left out of the file.
     static func linking(_ data: Data, to bibliography: BibliographyLink?, page: PageColors, styles: DocumentStyles,
-                        tracksChanges: Bool = false, comments: [DocumentComment] = []) throws -> Data {
+                        tracksChanges: Bool = false, comments: [DocumentComment] = [],
+                        provenance: DocumentProvenance? = nil) throws -> Data {
         var saved = try PropertyListDecoder().decode(Self.self, from: data)
         saved.bibliography = bibliography
         saved.page = page.isEmpty ? nil : page
@@ -93,6 +101,7 @@ nonisolated struct ManuscriptDocument: Codable {
         saved.tracksChanges = tracksChanges ? true : nil
         let kept = DocumentComment.saved(comments, anchored: Set(saved.runs.flatMap(\.commentIDs)))
         saved.comments = kept.isEmpty ? nil : kept
+        saved.provenance = provenance
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return try encoder.encode(saved)
@@ -110,6 +119,7 @@ nonisolated struct ManuscriptDocument: Codable {
         let styles: DocumentStyles?
         let tracksChanges: Bool?
         let comments: [DocumentComment]?
+        let provenance: DocumentProvenance?
     }
 
     /// WriterTex rich text on a pasteboard: an encoded manuscript, so styles,
