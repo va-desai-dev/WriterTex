@@ -58,6 +58,12 @@ struct ManuscriptFileChecks {
               "The link to the .bib is saved inside the manuscript")
         let text = try ManuscriptDocument.decode(saved, using: MarkdownRichText(baseURL: nil, style: MarkdownStyleSheet.editor(.screen)))
         check(text.length == 0, "And the text alongside it")
+        let stamped = ManuscriptDocument.provenance(in: saved)
+        check(stamped?.author == commentAuthorName() && stamped?.contributors == [commentAuthorName()],
+              "Saving stamps who made the manuscript, for Spotlight")
+        let resaved = try ManuscriptFile(contents: saved).snapshot(contentType: .writerTexManuscript)
+        check(ManuscriptDocument.provenance(in: resaved)?.created == stamped?.created,
+              "And saving again keeps when it was made")
 
         // Reopening follows the saved link.
         let reopened = ManuscriptFile(contents: saved)

@@ -121,6 +121,13 @@ struct AnalysisIntegrationChecks {
         let encoded = try JSONEncoder().encode(notebook)
         let decoded = try JSONDecoder().decode(AnalysisNotebookFile.self, from: encoded)
         check(decoded == notebook, "Steps and missing codes round-trip through notebook.json")
+        let unstamped = Data(#"{"version":1,"missingCodes":["NA"],"steps":[]}"#.utf8)
+        check(try JSONDecoder().decode(AnalysisNotebookFile.self, from: unstamped).provenance == nil,
+              "Notebooks saved before provenance still open")
+        var stampedNotebook = notebook
+        stampedNotebook.provenance = .stamped(nil, by: "Ada Lovelace", at: Date(timeIntervalSince1970: 0))
+        let restamped = try JSONDecoder().decode(AnalysisNotebookFile.self, from: JSONEncoder().encode(stampedNotebook))
+        check(restamped.provenance?.author == "Ada Lovelace", "Provenance round-trips through notebook.json")
         try decoded.validate()
         var rejected = 0
         for bad in [AnalysisNotebookFile(version: 2),

@@ -264,7 +264,7 @@ private struct DatasetInspector: View {
                             header in
                             VariableRow(
                                 model: model,
-                                dataset: name.removingPathExtension,
+                                dataset: name,
                                 column: index,
                                 header: header
                             )
@@ -347,7 +347,7 @@ private struct VariableRow: View {
             Text(header.isEmpty ? String(localized: "Column \(column + 1)", comment: "An unnamed column, by position.") : header)
             Spacer()
             Button("Column Options",
-                systemImage: model.type(of: column, in: dataset)?.icon ?? "ellipsis"
+                   systemImage: model.type(of: column, in: dataset)?.icon ?? "ellipsis"
             ) {
                 isPresented = true
             }

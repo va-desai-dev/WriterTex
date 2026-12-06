@@ -34,6 +34,19 @@ and Safari destination preferences continue to resolve to the surviving library.
 This is a one-time repair; intentionally creating new empty bibliographies later
 still creates separate libraries.
 
+## Provenance and Spotlight
+
+Each save stamps the file with who made it, everyone who has saved it, who
+saved it last, when, and which WriterTex version did. The name is the one used
+for comments: the Author Name in Settings, else the Mac account's full name. A
+`.wrtx` keeps this beside its text; a `.wrstatx` keeps it in `notebook.json`.
+Files saved before provenance have none until they are saved again.
+
+The WriterTexSpotlight importer reads it from the file, never from the indexing
+Mac's settings, so a file someone sent stays credited to them. It indexes the
+author, contributors, last editor and dates, plus a manuscript's text or a
+notebook's dataset names.
+
 ## Manuscripts and their bibliography
 
 A `.wrtx` stores its native rich text, styles, and the identity of its active
@@ -66,7 +79,7 @@ A `.wrstatx` is a package, a folder Finder shows as one file:
 
 ```
 Name.wrstatx/
-  notebook.json      steps and missing-value codes
+  notebook.json      steps, missing-value codes and provenance
   Datasets/
     survey.csv       each table the steps read
 ```

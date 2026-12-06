@@ -12,6 +12,8 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
 
     let contents: Data
     private(set) var bibliography: BibliographyLink?
+    /// Who made and saved the file; restamped at each save.
+    private(set) var provenance: DocumentProvenance?
     /// The linked .bib's name when this Mac can't reach it, for the relink prompt.
     @Published private(set) var unreachableBibliography: String?
 
@@ -29,6 +31,7 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
     nonisolated init(contents: Data = Data()) {
         self.contents = contents
         bibliography = ManuscriptDocument.bibliography(in: contents)
+        provenance = ManuscriptDocument.provenance(in: contents)
     }
 
     nonisolated convenience init(configuration: ReadConfiguration) throws {
@@ -46,8 +49,12 @@ final class ManuscriptFile: ReferenceFileDocument, BibSelectionStoring {
         let styles = editor?.styles ?? ManuscriptDocument.styles(in: contents) ?? DocumentStyles()
         let tracksChanges = editor?.tracksChanges ?? ManuscriptDocument.tracksChanges(in: contents)
         let comments = editor?.comments ?? ManuscriptDocument.comments(in: contents)
-        return try ManuscriptDocument.linking(text, to: bibliography, page: page, styles: styles,
-                                              tracksChanges: tracksChanges, comments: comments)
+        let stamped = DocumentProvenance.stamped(provenance, by: commentAuthorName())
+        let saved = try ManuscriptDocument.linking(text, to: bibliography, page: page, styles: styles,
+                                                   tracksChanges: tracksChanges, comments: comments,
+                                                   provenance: stamped)
+        provenance = stamped
+        return saved
     }
 
     nonisolated func fileWrapper(snapshot: Data, configuration: WriteConfiguration) throws -> FileWrapper {
