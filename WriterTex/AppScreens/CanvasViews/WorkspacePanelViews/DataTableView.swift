@@ -8,7 +8,7 @@ struct CSVPreviewView: View {
     var onTypeChange: ((Int, CSVArrangement.VariableFlag?) -> Void)? = nil
     var onRulesChange: ((Int, CSVArrangement.Direction?, CSVArrangement.Filter) -> Void)? = nil
     var onRename: ((Int, String) -> Void)? = nil
-    @State private var variableFilter = ""
+    @Binding var variableFilter: String
 
 
     var body: some View {
@@ -16,11 +16,6 @@ struct CSVPreviewView: View {
                        variableFilter: variableFilter.trimmingCharacters(in: .whitespaces),
                        onTypeChange: onTypeChange, onRulesChange: onRulesChange, onRename: onRename)
         .ignoresSafeArea(edges: .top)
-        .searchable(
-            text: $variableFilter,
-            placement: .toolbarPrincipal,
-            prompt: "Filter \(dataset.columns.count)"
-        )
     }
 }
 
@@ -185,7 +180,7 @@ struct NativeCSVTable: NSViewRepresentable {
                     column.headerCell.attributedStringValue = NSAttributedString(
                         string: title,
                         attributes: [
-                            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+                            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .bold),
                             .foregroundColor: NSColor(AppTheme.shared.foreground)
                         ]
                     )

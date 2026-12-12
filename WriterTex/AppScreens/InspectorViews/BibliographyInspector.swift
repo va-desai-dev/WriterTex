@@ -27,6 +27,7 @@ struct BibliographyInspector: View {
             set: { browser.citedKeys = $0 ? citedKeys() : nil }
         )
     }
+
     var body: some View {
         List(selection: $browser.selection) {
             ForEach(browser.entries(in: library)) { entry in
@@ -46,6 +47,10 @@ struct BibliographyInspector: View {
             }
         }
         .listStyle(.plain)
+        .overlay(alignment: .top) {
+            InlineTipBanner(tip: AppTip.researchAndEditor(.bibliographyManager))
+                .frame(maxWidth: .infinity)
+        }
         .scrollContentBackground(.hidden)
         .softScrollEdge(for: .bottom)
         .safeAreaBarOrInset(edge: .bottom) {
@@ -276,7 +281,6 @@ struct BibliographyEntryRow: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-
         .help("\(entry.citation.title)\n\(entry.key)\nDouble-click to copy citation. Command-click to select several.")
     }
 }

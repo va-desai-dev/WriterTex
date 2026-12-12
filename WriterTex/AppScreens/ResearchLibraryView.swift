@@ -27,10 +27,11 @@ struct ResearchLibraryView: View {
             if let library = model.selectedLibrary {
                 BibliographyCanvas(
                     library: library,
+                    browser: browser,
                     styleID: styles.selectedID
                 )
-                    .id(model.selection)
-                    .navigationSubtitle(model.selection ?? "")
+                .id(model.selection)
+                .navigationSubtitle(model.selection ?? "")
             } else {
                 ContentUnavailableView {
                     Label("Build Your Research Library", systemImage: "books.vertical")
@@ -47,6 +48,8 @@ struct ResearchLibraryView: View {
             }
         } inspector: {
             CrossrefSearchTab(citationLibrary: model.selectedLibrary)
+        } editorToolbar: {
+            ToolbarSearchField(text: $browser.search, prompt: "Search References...", width: 250)
         } exportControl: {
             Menu("Bibliographies", systemImage: "books.vertical") {
                 Button("New Bibliography", action: model.createBibliography)
@@ -66,12 +69,18 @@ struct ResearchLibraryView: View {
 
             }
         } inspectorMenuContent: {
-            Button { showsInspector.toggle() } label: {
-                Label(showsInspector ? String(localized: "Hide Crossref Search") : String(localized: "Show Crossref Search"), systemImage: "sidebar.right")
+            ToolbarItem {
+                Button { showsInspector.toggle() } label: {
+                    Label(showsInspector ? String(localized: "Hide Crossref Search") : String(localized: "Show Crossref Search"), systemImage: "sidebar.right")
+                        .foregroundStyle(AppTheme.shared.foreground)
+                }
             }
         }
-        .searchable(text: $browser.search, placement: .toolbarPrincipal)
-        .focusedSceneValue(\.researchLibrary, model)
+        .menuCommands(WindowCommandContext(
+            workspace: .biblibrary,
+            researchLibrary: model,
+            researchHasSelection: model.selection != nil
+        ))
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             model.undoManager = undoManager
         }
@@ -84,9 +93,14 @@ struct ResearchLibraryView: View {
             Text(model.errorMessage ?? "")
         }
         .sheet(isPresented: $model.isStylesSheetOpen) {
-            CitationStyleBrowser(library: styles, selection: $styles.selectedID)
+            CitationStyleBrowser(
+                library: styles,
+                selection: $styles.selectedID,
+                type: .sheet, bib: model.selectedLibrary,
+                shownLimit: 200
+            )
                 .background(AppTheme.shared.windowBackground)
-                .foregroundStyle(Color.foreground)
+                .foregroundStyle(AppTheme.shared.foreground)
                 .frame(width: 560, height: 620)
         }
         .onAppear {
@@ -98,13 +112,20 @@ struct ResearchLibraryView: View {
 }
 
 
-private struct ResearchLibraryKey: FocusedValueKey {
-    typealias Value = ResearchLibraryModel
-}
+struct ToolbarSearchField: ToolbarContent {
+    @Binding var text: String
+    let prompt: LocalizedStringKey
+    let width: CGFloat
 
-extension FocusedValues {
-    var researchLibrary: ResearchLibraryModel? {
-        get { self[ResearchLibraryKey.self] }
-        set { self[ResearchLibraryKey.self] = newValue }
+    var body: some ToolbarContent {
+        ToolbarItem {
+            HStack(alignment: .center, spacing: 2) {
+                Image(systemName: "magnifyingglass")
+                    .padding(.leading, 6)
+                TextField(prompt, text: $text, prompt: Text(prompt))
+                    .focusEffectDisabled()
+            }
+            .frame(width: width)
+        }
     }
 }

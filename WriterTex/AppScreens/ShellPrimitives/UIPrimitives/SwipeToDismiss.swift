@@ -1,45 +1,129 @@
 import SwiftUI
+import AppKit
+
 
 struct MacOSDismissActionModifier: ViewModifier {
-    /// Called once the swipe completes. Not `\.dismiss`: outside a sheet that closes the window.
     let onDismiss: () -> Void
+
     @State private var dragOffset: CGFloat = 0
+    @State private var isHovering = false
+    @State private var isSwiping = false
+    @State private var eventMonitor: Any?
 
     private let dismissThreshold: CGFloat = 120
     private let offscreenWidth: CGFloat = 400
 
     func body(content: Content) -> some View {
         content
-            .offset(x: max(0, dragOffset)) // Track rightward gesture only
+            .offset(x: max(0, dragOffset))
             .opacity(max(0.1, 1.0 - Double(max(0, dragOffset) / dismissThreshold)))
+            .onHover { hovering in
+                isHovering = hovering
+            }
+            // Click-and-drag support for mouse users
             .gesture(
-                DragGesture()
+                DragGesture(minimumDistance: 10)
                     .onChanged { value in
                         dragOffset = value.translation.width
                     }
                     .onEnded { value in
-                        let predictedX = value.predictedEndTranslation.width
-                        let finalX = value.translation.width
-
-                        if finalX > dismissThreshold || predictedX > dismissThreshold {
-                            // 1. Move the banner entirely offscreen to the right first
-                            withAnimation(.spring(response: 0.23, dampingFraction: 0.75)) {
-                                dragOffset = offscreenWidth
-                            }
-                            // 2. Fire the dismiss handler right as the view exits
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                                onDismiss()
-                            }
+                        if value.translation.width > dismissThreshold || value.predictedEndTranslation.width > dismissThreshold {
+                            completeDismiss()
                         } else {
-                            // Snap back if gesture wasn't decisive
-                            withAnimation(.spring(response: 0.2, dampingFraction: 0.6)) {
-                                dragOffset = 0
-                            }
+                            snapBack()
                         }
                     }
             )
+            .onAppear {
+                setupNativeSwipeMonitor()
+            }
+            .onDisappear {
+                if let monitor = eventMonitor {
+                    NSEvent.removeMonitor(monitor)
+                    eventMonitor = nil
+                }
+            }
+    }
+
+    private func setupNativeSwipeMonitor() {
+        guard eventMonitor == nil else { return }
+
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            // Consume remaining events once a swipe is active
+            if isSwiping { return nil }
+
+            // Wait until fingers actually move horizontally (.changed) while hovering
+            guard isHovering,
+                  event.phase == .changed,
+                  abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY),
+                  abs(event.scrollingDeltaX) > 1
+            else {
+                return event
+            }
+
+
+            let isSwipingLeft = event.isDirectionInvertedFromDevice ? event.scrollingDeltaX > 0 : event.scrollingDeltaX < 0
+
+            guard isSwipingLeft else { return event }
+
+            isSwiping = true
+
+            // Native Notification Center / Safari fluid swipe tracker
+            event.trackSwipeEvent(
+                options: [.lockDirection, .clampGestureAmount],
+                dampenAmountThresholdMin: -1,
+                max: 1
+            ) { gestureAmount, phase, isComplete, _ in
+                let progress = abs(gestureAmount)
+
+                switch phase {
+                case .began, .changed:
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        dragOffset = progress * dismissThreshold * 1.5
+                    }
+
+                case .ended:
+                        if progress >= 0.35 {
+                        completeDismiss()
+                    } else {
+                        snapBack()
+                    }
+
+                case .cancelled:
+                    snapBack()
+
+                default:
+                    break
+                }
+
+                if isComplete {
+                    isSwiping = false
+                }
+            }
+
+            return nil
+        }
+    }
+
+    private func completeDismiss() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+            dragOffset = offscreenWidth
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            onDismiss()
+        }
+    }
+
+    private func snapBack() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+            dragOffset = 0
+        }
     }
 }
+
+
 
 extension View {
     /// Slides the view offscreen when swiped right, then calls `onDismiss` so the owner can remove it.

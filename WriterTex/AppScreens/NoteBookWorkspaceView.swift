@@ -41,6 +41,7 @@ struct NoteBookWorkspaceView: View {
     @State private var composing: AnalysisOperationKind?
     @State private var mutating: DataMutation?
     @State private var showsMutations = false
+    @State private var variableFilter = ""
 
     var body: some View {
         CanvasView(
@@ -52,11 +53,54 @@ struct NoteBookWorkspaceView: View {
                             model: model,
                             notebookURL: fileURL
                         )
-
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .topLeading) {
+                            InlineTipBanner(tip: AppTip.analysisNotebook(.notebook))
+                                .frame(maxWidth: 380)
+                        }
                     } else if let selectedDataset {
-                        DatasetPane(model: model, name: selectedDataset, session: editorSession)
-                            .id(selectedDataset)
+                        DatasetPane(
+                            model: model,
+                            name: selectedDataset,
+                            session: editorSession,
+                            variableFilter: $variableFilter
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(selectedDataset)
+                        .overlay(alignment: .topLeading) {
+                            InlineTipBanner(tip: AppTip.analysisNotebook(.dataset))
+                                .frame(maxWidth: 380)
+                        }
                     }
+                }
+                .overlay(alignment: .topLeading) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarSwap))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarMissing))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarCompute))
+                        .frame(maxWidth: 350)
+
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarDescriptive))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarMeans))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarCorr))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.toolbarActions))
+                        .frame(maxWidth: 350)
                 }
             } sidebar: {
                 NotebookSidebar(
@@ -72,6 +116,16 @@ struct NoteBookWorkspaceView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .background(AppTheme.shared.sidePaneBackground)
             } editorToolbar: {
+                if !showsNotebook {
+                    ToolbarSearchField(
+                        text: $variableFilter,
+                        prompt: "Filter columns",
+                        width: 250
+                    )
+                }
+                if #available(macOS 26.0, *) {
+                    ToolbarSpacer()
+                }
                 NotebookAddStepMenu(
                     model: model,
                     onMutate: { mutating = $0
@@ -88,15 +142,21 @@ struct NoteBookWorkspaceView: View {
                     TableDataMenu(session: editorSession)
                 }
             } inspectorMenuContent: {
-                Button { showsInspector.toggle() } label: {
-                    Label(showsInspector ? String(localized: "Hide Inspector") : String(localized: "Show Inspector"), systemImage: "sidebar.right")
+                ToolbarItem {
+                    Button { showsInspector.toggle() } label: {
+                        Label(showsInspector ? String(localized: "Hide Inspector") : String(localized: "Show Inspector"), systemImage: "sidebar.right")
+                    }
+                    .foregroundStyle(AppTheme.shared.foreground)
                 }
             }
-            .focusedSceneValue(\.notebookSession, model)
-            .focusedSceneValue(\.notebookComposing, $composing)
-            .focusedSceneValue(\.notebookMutating, $mutating)
-            .focusedSceneValue(\.notebookImporting, $isImporting)
-            .focusedSceneValue(\.notebookExporter, NotebookExporter(model: model, notebookURL: fileURL))
+            .menuCommands(WindowCommandContext(
+                workspace: .notebook,
+                notebook: model,
+                notebookComposing: $composing,
+                notebookMutating: $mutating,
+                notebookImporting: $isImporting,
+                notebookExporter: NotebookExporter(model: model, notebookURL: fileURL)
+            ))
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             model.undoManager = undoManager
         }
@@ -127,6 +187,7 @@ private struct DatasetPane: View {
     let name: String
     let session: EditorSession
     @State private var dataset: Result<CSVDataset, Error>?
+    @Binding var variableFilter: String
 
     var body: some View {
         Group {
@@ -135,7 +196,9 @@ private struct DatasetPane: View {
                     CSVPreviewView(dataset: dataset, session: session,
                                    onTypeChange: { model.setColumnType($1, column: $0, in: name) },
                                    onRulesChange: { model.setRules(column: $0, direction: $1, filter: $2, in: name) },
-                                   onRename: { model.renameColumn($0, to: $1, in: name) })
+                                   onRename: { model.renameColumn($0, to: $1, in: name) },
+                                   variableFilter: $variableFilter
+                    )
                 case .failure(let error):
                     ContentUnavailableView("Can’t Show This Table", systemImage: "tablecells",
                                            description: Text(error.localizedDescription))
@@ -151,40 +214,6 @@ private struct DatasetPane: View {
         }
     }
 }
-
-//MARK: CURRENTLY TAKING THIS OUT OF UI. ONLY INSERTION/DELETION OF VARIABLES IS CURRENT GOAL. DELETION AND INSERTAION OF ROWS GOES AGAINST EVEN WHAT SPSS DOES. WE CAN ALWAYS ADD A SPECIAL "CASE SORTING/FILTERING" - OH WAIT WE ALREADY HAVE THAT. SO PERHAPS A FILTER-OUT CASES MAKES A NEW DECOY DATAFRAME CAN WORK BETTER INSTEAD.
-// Adds rows and columns at the selected cell, and deletes the selected ones.
-/// private struct DatasetEditMenu: View {
-///    let model: NotebookModel
-///    let name: String
-///    let session: EditorSession
-///    let table: CSVTable
-///    @State private var deletion: DatasetDeletion?
-///
-///    var body: some View {
-///        Menu {
-///            Button("Insert Row Above") { if let cell = session.csvSelection() { model.insertRow(at: cell.row ?? table.rows.count, in: name) } }
-///            Button("Insert Row Below") { if let cell = session.csvSelection() { model.insertRow(at: cell.row.map { $0 + 1 } ?? table.rows.count, in: name) } }
-///           Button("Delete Row…", role: .destructive) { deletion = session.csvSelection()?.row.map(DatasetDeletion.row) }
-///                .disabled(table.rows.isEmpty)
-///            Divider()
-///            Button("Insert New Variable") {
-///                if let cell = session.csvSelection() {
-///                    model.insertColumn(at: cell.column + 1, in: name)
-///                }
-///            }
-///        } label: {
-///            Label("Edit Table", systemImage: "tablecells.badge.ellipsis")
-///                .labelStyle(.iconOnly)
-///        }
-///        .menuStyle(.button)
-///        .buttonStyle(.glassButton)
-///        .menuIndicator(.hidden)
-///        .help("Add or delete rows and columns at the selected cell")
-///        .datasetDeletion($deletion, model: model, name: name, table: table)
-///    }
-/// }
-//MARK: -----END MARK----
 
 /// A row or column waiting on the user to confirm its deletion.
 private enum DatasetDeletion: Identifiable {
@@ -286,14 +315,20 @@ private struct DatasetInspector: View {
                                 .font(.headline)
                                 .fontWeight(.bold)
                             Spacer()
-                            Button("Add New", systemImage: "plus") { model.insertColumn(at: table.columns.count, in: name) }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .buttonStyle(.bordered)
+                            Button { model.insertColumn(at: table.columns.count, in: name) } label: {
+                                HStack {
+                                    Label("Add New", systemImage: "plus")
+                                }
+                                .padding(.horizontal, 12)
+                            }
+                            .buttonStyle(.glassFullButton)
                         }
                     }
                 }
                 .scrollContentBackground(.hidden)
+                .overlay(alignment: .top) {
+                    InlineTipBanner(tip: AppTip.analysisNotebook(.datainspector))
+                }
                 .safeAreaBarOrInset(edge: .top, content: {
                     VStack(spacing: 0) {
                         VStack(spacing: 6) {

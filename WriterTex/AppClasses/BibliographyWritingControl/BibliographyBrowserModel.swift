@@ -62,7 +62,7 @@ final class BibliographyBrowserModel {
         allRows = (document?.entries ?? []).map { entry in
             let citation = entry.citation
             return Row(id: entry.id, line: entry.line,
-                       cells: [citation.nameClean, citation.year ?? "n.d.", citation.title,
+                       cells: [citation.nameClean, citation.year ?? String(localized: "n.d.", comment: "Abbreviation for no date in reference metadata."), citation.title,
                                citation.publisher ?? citation.containerTitle ?? "", entry.key,
                                entry.entryType])
         }

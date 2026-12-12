@@ -704,15 +704,3 @@ final class NotebookModel {
     }
 }
 
-extension FocusedValues {
-    /// The key window's editor, so menu-bar commands act on that window only.
-    @Entry var notebookSession: NotebookModel?
-    /// The key notebook window's pending analysis, so the Analyze menu can open its composer.
-    @Entry var notebookComposing: Binding<AnalysisOperationKind?>?
-    /// The key notebook window's pending mutation, so the Analyze menu can open its sheet.
-    @Entry var notebookMutating: Binding<DataMutation?>?
-    /// The key notebook window's CSV importer, so the Analyze menu can open it.
-    @Entry var notebookImporting: Binding<Bool>?
-    /// The key notebook window's exports, which need its file's location.
-    @Entry var notebookExporter: NotebookExporter?
-}

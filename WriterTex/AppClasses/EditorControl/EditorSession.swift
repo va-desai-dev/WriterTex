@@ -22,6 +22,11 @@ import UniformTypeIdentifiers
     var selectedCapitalization: ManuscriptStyle.Capitalization? = .asTyped
     var selectedFontSize: CGFloat? = 14
     var selectedFontFamily: String?
+    var selectedMonoFontFamily: String?
+    /// The manuscript's code font, which code without its own follows.
+    var documentMonoFontFamily: String?
+    /// The manuscript's text font, which prose without its own or its style's follows.
+    var documentFontFamily: String?
     var selectionMixesFonts = false
     /// The selection's chosen text color as a `#RRGGBBAA` code; nil is its role's own.
     var selectedTextColor: String?
@@ -33,6 +38,10 @@ import UniformTypeIdentifiers
     var canUpdateStyleFromSelection = true
     /// The font family the selection's style sets; nil is the system font.
     var selectedStyleFontFamily: String?
+    /// The manuscript's redefined paragraph styles and page, so style previews
+    /// show each style as this document draws it.
+    var documentStyles = DocumentStyles()
+    var documentPalette: ManuscriptPalette = .screen
     var selectedHeadingLevel: Int? = 0
     var canSetHeadingLevel = false
     var paragraphAlignment: NSTextAlignment? = .left
@@ -44,6 +53,8 @@ import UniformTypeIdentifiers
     var zoomHasChanged: Bool = false
     private var zoomHideTask: Task<Void, Never>?
 
+    var isSymbolPopoverPresented = false
+
 
     var isBlockQuote = false
     var isCodeBlock = false
@@ -54,6 +65,7 @@ import UniformTypeIdentifiers
 
     var selectedListKind: MarkdownListKind?
     var selectionContainsList = false
+    var editingEquation: EquationDraft?
     var canSetListKind = false
     var canInsertTable = false
     var selectionInTable = false
@@ -104,9 +116,14 @@ import UniformTypeIdentifiers
         update(\.selectedHighlightColor, view.selectedHighlightColor)
         update(\.selectedCapitalization, view.selectedCapitalization)
         let font = view.fontSelection
+        let mono = view.codeFontSelection
         update(\.selectedFontFamily, font.family)
+        update(\.selectedMonoFontFamily, mono.family)
         update(\.selectedFontSize, view.selectedFontSize)
-        update(\.selectionMixesFonts, font.mixed)
+        update(\.documentMonoFontFamily, view.document.style.manuscript.monoFontFamily)
+        update(\.documentFontFamily, view.document.style.manuscript.fontFamily)
+        let inCode = view.selectedInlineStyle.contains(.code) || view.codeSelection.isCode
+        update(\.selectionMixesFonts, inCode ? mono.mixed : font.mixed)
         let color = view.colorSelection
         update(\.selectedTextColor, color.code)
         update(\.selectionMixesColors, color.mixed)
@@ -115,6 +132,8 @@ import UniformTypeIdentifiers
         update(\.selectionModifiesStyle, style.isModified)
         update(\.canUpdateStyleFromSelection, view.canUpdateStyleFromSelection)
         update(\.selectedStyleFontFamily, style.key.flatMap { view.document.style.styles[$0].fontFamily })
+        update(\.documentStyles, view.document.style.styles)
+        update(\.documentPalette, view.document.style.theme)
         let heading = view.headingSelection
         update(\.selectedHeadingLevel, heading.level)
         update(\.canSetHeadingLevel, heading.canApply)
@@ -207,6 +226,13 @@ import UniformTypeIdentifiers
         updateFormattingState(from: view)
     }
 
+    func adjustIndent(_ indent: Bool) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.adjustIndent(indent)
+        updateFormattingState(from: view)
+    }
+
     func insertTable() {
         guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
         window.makeFirstResponder(view)
@@ -288,6 +314,13 @@ import UniformTypeIdentifiers
         updateFormattingState(from: view)
     }
 
+    func setMonoFontFamily(_ family: String?) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        window.makeFirstResponder(view)
+        view.setMonoFontFamily(family)
+        updateFormattingState(from: view)
+    }
+
     /// Colors the selection, or what's typed next. Leaves focus in the color
     /// panel, which sends a change for every step of a drag.
     func setTextColor(_ code: String?) {
@@ -350,6 +383,14 @@ import UniformTypeIdentifiers
         return csvSelectedPosition
     }
 
+    func insertSymbol(_ symbol: String) {
+        guard let view = finder?.textView as? MarkdownRichTextView,
+              let window = view.window, view.isEditable else { return }
+        window.makeFirstResponder(view)
+        view.insertText(symbol, replacementRange: view.selectedRange())
+        updateFormattingState(from: view)
+    }
+
     @MainActor
     func promptInsertFigure() {
         guard canInsertTable, let view = finder?.textView as? MarkdownRichTextView,
@@ -379,6 +420,19 @@ import UniformTypeIdentifiers
         let inserted = view.insertFigure(image: image, alt: alt, url: source)
         updateFormattingState(from: view)
         return inserted
+    }
+
+    func promptInsertEquation(initialLatex: String = "", range: NSRange? = nil) {
+        editingEquation = EquationDraft(range: range, latex: initialLatex)
+    }
+
+    @MainActor
+    func commitEquation(_ draft: EquationDraft) {
+        guard let view = finder?.textView as? MarkdownRichTextView,
+              let window = view.window, view.isEditable else { return }
+        window.makeFirstResponder(view)
+        view.insertOrUpdateEquation(latex: draft.latex, at: draft.range)
+        updateFormattingState(from: view)
     }
 
     /// Reveals the find bar and puts focus in its search field.
@@ -563,7 +617,3 @@ import UniformTypeIdentifiers
 
 }
 
-extension FocusedValues {
-    /// The key window's editor, so menu-bar commands act on that window only.
-    @Entry var editorSession: EditorSession?
-}

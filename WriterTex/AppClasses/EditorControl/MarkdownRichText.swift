@@ -18,6 +18,7 @@ extension NSAttributedString.Key {
     /// Font family the author chose for the run; absent for the style's own.
     static let manuscriptFontSize = NSAttributedString.Key("WriterTex.manuscriptFontSize")
     static let manuscriptFont = NSAttributedString.Key("WriterTex.manuscriptFont")
+    static let manuscriptMonoFont = NSAttributedString.Key("WriterTex.manuscriptMonoFont")
     /// Text color the author chose for the run, as an sRGB `#RRGGBBAA` code;
     /// absent for the color its role is drawn in.
     static let manuscriptColor = NSAttributedString.Key("WriterTex.manuscriptColor")
@@ -378,6 +379,82 @@ final class MarkdownTable: NSTextTable {
         }
         return result
     }
+
+    /// How far Indent moves a paragraph that isn't a list item.
+    static let indentStep: CGFloat = 36
+
+    /// Moves the paragraphs `edit` covers one level in or out. List items nest
+    /// into, or rise out of, the list around them; other paragraphs shift their
+    /// left margin. Tables and code blocks stay put. `text` may carry list
+    /// paragraphs before and after `edit` so every item's number is rewritten in
+    /// order. Returns the new text and where the edited paragraphs now sit.
+    func applyingIndent(_ indent: Bool, to text: NSAttributedString, editing edit: NSRange) -> (text: NSAttributedString, edit: NSRange) {
+        let string = text.string as NSString
+        let result = NSMutableAttributedString()
+        var counts: [ObjectIdentifier: Int] = [:]
+        var previousLists: [NSTextList] = []
+        var newEdit = NSRange(location: NSNotFound, length: 0)
+        var location = 0
+        while location < string.length {
+            let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
+            location = NSMaxRange(paragraph)
+            let editing = NSLocationInRange(paragraph.location, edit)
+            let attributes = text.attributes(at: paragraph.location, effectiveRange: nil)
+            let old = attributes[.paragraphStyle] as? NSParagraphStyle ?? style.bodyParagraphStyle
+            var lists = old.textLists
+            var updated = old
+
+            if editing, lists.isEmpty {
+                let fixed = old.textBlocks.contains { $0 is NSTextTableBlock || $0 is MarkdownCodeBlock || $0 is MarkdownRuleBlock }
+                if !fixed {
+                    let margin = old.mutableCopy() as! NSMutableParagraphStyle
+                    let delta = indent ? Self.indentStep : -min(Self.indentStep, old.headIndent)
+                    margin.headIndent += delta
+                    margin.firstLineHeadIndent = max(0, margin.firstLineHeadIndent + delta)
+                    updated = margin
+                }
+            } else if editing, let parent = lists.last {
+                if indent {
+                    // Join the sublist the item above already started, even from deeper
+                    // inside it, else begin one.
+                    let continues = previousLists.count > lists.count
+                        && zip(previousLists, lists).allSatisfy { $0 === $1 }
+                    lists.append(continues ? previousLists[lists.count] : NSTextList(parent.kind, depth: lists.count + 1))
+                } else if lists.count > 1 {
+                    lists.removeLast()
+                }
+                if lists.count != old.textLists.count {
+                    updated = style.listParagraphStyle(lists, from: old)
+                }
+            }
+
+            // Each item's marker is rewritten so numbers follow the new nesting.
+            let markerLength = Self.listMarkerLength(of: paragraph, in: text)
+            let start = result.length
+            if let list = lists.last, markerLength > 0 {
+                let number = list.startingItemNumber + counts[ObjectIdentifier(list), default: 0]
+                counts[ObjectIdentifier(list)] = number - list.startingItemNumber + 1
+                var markerAttributes = attributes
+                markerAttributes[.paragraphStyle] = updated
+                result.append(NSAttributedString(string: "\t" + list.marker(forItemNumber: number) + "\t", attributes: markerAttributes))
+                result.append(text.attributedSubstring(from: NSRange(location: paragraph.location + markerLength, length: paragraph.length - markerLength)))
+            } else {
+                result.append(text.attributedSubstring(from: paragraph))
+            }
+            let rewritten = NSRange(location: start, length: result.length - start)
+            if updated !== old {
+                result.addAttribute(.paragraphStyle, value: updated, range: rewritten)
+                style.restyle(result, in: rewritten)
+            }
+            if editing {
+                if newEdit.location == NSNotFound { newEdit.location = start }
+                newEdit.length = NSMaxRange(rewritten) - newEdit.location
+            }
+            previousLists = lists
+        }
+        if newEdit.location == NSNotFound { newEdit = NSRange(location: 0, length: 0) }
+        return (result, newEdit)
+    }
     // MARK: Markdown → rich text
     /// Rich text from another app, given meaning: bold and italic fonts become
     /// emphasis, strikethrough stays, and the style sheet sets the look. Lists and
@@ -539,17 +616,27 @@ extension MarkdownRichText {
 }
 
 extension NSTextList {
-    static let dash = NSTextList.MarkerFormat("–")
+    static let dash = NSTextList.MarkerFormat("\u{2013}")
+    /// Numbered levels cycle 1. → a. → i. as they nest, as in Word and Pages.
+    static let numberedFormats = ["{decimal}.", "{lower-alpha}.", "{lower-roman}."].map { NSTextList.MarkerFormat($0) }
 
     convenience init(_ kind: MarkdownListKind, depth: Int) {
         switch kind {
-        case .numbered: self.init(markerFormat: NSTextList.MarkerFormat("{decimal}."), options: 0)
+        case .numbered: self.init(markerFormat: Self.numberedFormats[max(0, depth - 1) % Self.numberedFormats.count], options: 0)
         case .dashed: self.init(markerFormat: Self.dash, options: 0)
         case .bulleted: self.init(markerFormat: depth > 1 ? .circle : .disc, options: 0)
         }
     }
 
-    var isOrdered: Bool { markerFormat.rawValue.contains("decimal") }
-    /// Lists pasted from other apps may use AppKit's hyphen rather than our dash.
-    var kind: MarkdownListKind { isOrdered ? .numbered : markerFormat == Self.dash || markerFormat == .hyphen ? .dashed : .bulleted }
+    /// Any counting format, so nested letters and roman numerals stay numbered.
+    var isOrdered: Bool {
+        let raw = markerFormat.rawValue
+        return ["decimal", "alpha", "latin", "roman", "octal"].contains { raw.contains("{\($0)") || raw.contains("-\($0)}") }
+    }
+    /// Lists pasted from other apps may use AppKit's hyphen, or a literal dash, rather than our dash.
+    var kind: MarkdownListKind {
+        if isOrdered { return .numbered }
+        let raw = markerFormat.rawValue.trimmingCharacters(in: .whitespaces)
+        return markerFormat == .hyphen || ["-", "\u{2013}", "\u{2014}"].contains(raw) ? .dashed : .bulleted
+    }
 }

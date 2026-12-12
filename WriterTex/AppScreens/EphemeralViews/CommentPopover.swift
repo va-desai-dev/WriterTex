@@ -25,14 +25,16 @@ struct CommentPopover: View {
                     HStack {
                         Button { session.showAdjacentComment(-1) } label: { Image(systemName: "chevron.left") }
                             .help("Previous Comment")
+                            .fontDesign(.serif)
                         Spacer()
                         Text("Comment \(position + 1) of \(session.commentStack.count)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                            .fontDesign(.serif)
                         Spacer()
                         Button { session.showAdjacentComment(1) } label: { Image(systemName: "chevron.right") }
                             .help("Next Comment")
+                            .fontDesign(.serif)
                     }
                     .buttonStyle(.borderless)
                     .controlSize(.small)
@@ -50,10 +52,12 @@ struct CommentPopover: View {
                         Button("Reopen") { session.reopenComment(id: comment.id) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .fontDesign(.serif)
                     } else {
                         Button("Resolve") { session.resolveComment(id: comment.id) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .fontDesign(.serif)
                     }
 
                     Button(role: .destructive) {
@@ -63,6 +67,7 @@ struct CommentPopover: View {
                     }
                     .buttonStyle(.borderless)
                     .help("Delete Comment")
+                    .fontDesign(.serif)
                     .confirmationDialog("Delete this comment?", isPresented: $confirmsDelete) {
                         Button("Delete Comment", role: .destructive) { session.deleteComment(id: comment.id) }
                     } message: {
@@ -73,6 +78,7 @@ struct CommentPopover: View {
                     Label("Resolved", systemImage: "checkmark.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fontDesign(.serif)
                 }
 
                 TextField("Write comment...", text: Binding(
@@ -81,6 +87,8 @@ struct CommentPopover: View {
                 ), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(2...6)
+                    .fontDesign(.serif)
+                    .focusEffectDisabled()
 
                 if !comment.replies.isEmpty {
                     Divider()
@@ -91,9 +99,11 @@ struct CommentPopover: View {
                                 Text(reply.author)
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
+                                    .fontDesign(.serif)
                             }
                             Text(reply.body)
                                 .font(.caption)
+                                .fontDesign(.serif)
                         }
                         .padding(.leading, 6)
                     }
@@ -101,7 +111,9 @@ struct CommentPopover: View {
 
                 TextField("Reply and press Return...", text: $replyText)
                     .textFieldStyle(.roundedBorder)
+                    .fontDesign(.serif)
                     .font(.caption)
+                    .focusEffectDisabled()
                     .onSubmit {
                         session.addReply(to: comment.id, body: replyText)
                         replyText = ""
@@ -112,6 +124,7 @@ struct CommentPopover: View {
         } else {
             Text("No active comment selected.")
                 .font(.caption)
+                .fontDesign(.serif)
                 .foregroundStyle(.secondary)
                 .padding(16)
         }

@@ -26,7 +26,7 @@ nonisolated struct CSLStyle: Sendable {
         root = try CSLNode.parse(data)
         guard root.name == "style" else { throw CSLError.notAStyle }
         let info = root.child("info")
-        title = info?.child("title")?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Untitled Style"
+        title = info?.child("title")?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? String(localized: "Untitled Style")
         let rawID = info?.child("id")?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         id = Self.shortID(rawID)
         parentID = info?.children("link").first { $0["rel"] == "independent-parent" }?["href"].map(Self.shortID)

@@ -11,8 +11,8 @@ import Foundation
 
 struct BibliographyCanvas: View {
     @ObservedObject var library: BibLibrary
-
-    @State private var browser = BibliographyBrowserModel()
+    /// Owned by the window so its toolbar search field filters this table.
+    let browser: BibliographyBrowserModel
 
     /// Non-nil while the edit sheet is up; `.sheet(item:)` keys it to the entry.
     @State private var editingRow: BibliographyBrowserModel.Row?
@@ -429,6 +429,13 @@ struct BibliographyTable: NSViewRepresentable {
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(String(column.rawValue)))
             tableColumn.title = column.title
+            tableColumn.headerCell.attributedStringValue = NSAttributedString(
+                string: column.title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .bold),
+                    .foregroundColor: NSColor(AppTheme.shared.foreground)
+                ]
+            )
             tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: String(column.rawValue), ascending: true)
             tableColumn.resizingMask = [.autoresizingMask, .userResizingMask]
             tableColumn.minWidth = 60
@@ -546,7 +553,9 @@ struct BibliographyTable: NSViewRepresentable {
                 return cell
             }()
             cell.textField?.stringValue = rows[row].cells[index]
-            cell.textField?.focusRingType = .none
+            cell.textField?.font = .systemFont(ofSize: 13)
+            cell.textField?.textColor = NSColor(AppTheme.shared.foreground)
+            cell.textField?.focusRingType = NSFocusRingType.none
             return cell
         }
 

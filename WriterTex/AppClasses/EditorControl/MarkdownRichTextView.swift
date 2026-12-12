@@ -54,9 +54,17 @@ final class MarkdownRichTextView: NSTextView {
         canonical.enumerateAttributes(in: NSRange(location: 0, length: canonical.length)) { original, range, _ in
             var displayed = original
             document.style.applyTextZoom(to: &displayed)
+            if let eq = displayed[.attachment] as? EquationAttachment {
+                eq.displayScale = scale
+            }
             storage.setAttributes(displayed, range: range)
         }
         storage.endEditing()
+        if let layoutManager = layoutManager {
+            let fullRange = NSRange(location: 0, length: storage.length)
+            layoutManager.invalidateGlyphs(forCharacterRange: fullRange, changeInLength: 0, actualCharacterRange: nil)
+            layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+        }
         document.style.applyTextZoom(to: &typing)
         typingAttributes = typing
         needsDisplay = true
@@ -81,6 +89,28 @@ final class MarkdownRichTextView: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         guard visibleRect.contains(point) else { return }
         (isLink(at: point) || commentMarker(at: point) != nil ? NSCursor.pointingHand : NSCursor.iBeam).set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        // Only a plain click lands on the blank last line; drags, Shift-clicks and
+        // double-clicks keep the selection AppKit just made.
+        guard event.clickCount == 1,
+              !event.modifierFlags.contains(.shift),
+              selectedRange().length == 0,
+              let storage = textStorage,
+              let layoutManager = layoutManager,
+              storage.length > 0,
+              storage.string.hasSuffix("\n") else { return }
+
+        let point = convert(event.locationInWindow, from: nil)
+        let origin = textContainerOrigin
+        let containerY = point.y - origin.y
+        let extraRect = layoutManager.extraLineFragmentRect
+
+        if !extraRect.isEmpty, containerY >= extraRect.minY {
+            setSelectedRange(NSRange(location: storage.length, length: 0))
+        }
     }
 
 
@@ -115,6 +145,8 @@ final class MarkdownRichTextView: NSTextView {
             storage.endEditing()
         }
         super.didChangeText()
+        // Quote, code and table borders take their new frames before this draw.
+        (layoutManager as? MarkdownLayoutManager)?.settleBlocks()
         // A paragraph break can move smaller text beyond AppKit's dirty region.
         // Repaint after the edit, allowing layout of the visible text. Expanding
         // a no-layout invalidation instead can briefly draw an empty viewport.
@@ -125,7 +157,70 @@ final class MarkdownRichTextView: NSTextView {
         if let row = returnRow, ranges.count != 1 || ranges.first?.rangeValue != NSRange(location: row.caret, length: 0) {
             returnRow = nil
         }
+        if ranges.count == 1, let range = ranges.first?.rangeValue {
+            let fixed = keepingOutOfListMarkers(range, stillSelecting: flag)
+            if fixed != range {
+                super.setSelectedRanges([NSValue(range: fixed)], affinity: affinity, stillSelecting: flag)
+                return
+            }
+        }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+    }
+
+    /// The list item whose `\t•\t` marker spans `location`, from the paragraph
+    /// start up to (not including) its first character of text.
+    private func listMarker(at location: Int) -> (paragraph: NSRange, contentStart: Int)? {
+        guard let storage = textStorage, location < storage.length else { return nil }
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: location, length: 0))
+        guard paragraph.length > 0, !paragraphStyle(at: paragraph.location).textLists.isEmpty else { return nil }
+        let markerLength = MarkdownRichText.listMarkerLength(of: paragraph, in: storage)
+        let contentStart = min(paragraph.location + markerLength, NSMaxRange(paragraph))
+        guard markerLength > 0, location < contentStart else { return nil }
+        return (paragraph, contentStart)
+    }
+
+    /// Keeps carets and selection edges out of list markers, so typing can never
+    /// split or overwrite one. A selection still takes whole items, markers and all.
+    private func keepingOutOfListMarkers(_ range: NSRange, stillSelecting: Bool) -> NSRange {
+        let current = selectedRange()
+        if range.length == 0 {
+            guard let marker = listMarker(at: range.location) else { return range }
+            // Left Arrow from an item's first character steps over the marker to
+            // the line above; a click on the marker puts the caret before the text.
+            let isKey = NSApp.currentEvent?.type == .keyDown
+            if isKey, !stillSelecting, current == NSRange(location: marker.contentStart, length: 0), marker.paragraph.location > 0 {
+                return NSRange(location: marker.paragraph.location - 1, length: 0)
+            }
+            return NSRange(location: marker.contentStart, length: 0)
+        }
+
+        var start = range.location, end = NSMaxRange(range)
+        // An end inside a marker takes all of it when the selection began earlier,
+        // and none of it otherwise. One that began mid-line and ends at an item
+        // takes its marker too, or deleting the break would pull it into that line.
+        let breaks: [unichar] = [0x0A, 0x0D, 0x2029]
+        let startsParagraph = start == 0 || breaks.contains((string as NSString).character(at: start - 1))
+        if let marker = listMarker(at: end), end > marker.paragraph.location || !startsParagraph {
+            end = start < marker.paragraph.location ? marker.contentStart : marker.paragraph.location
+        }
+        if let marker = listMarker(at: start) {
+            let text = string as NSString
+            let endsOnParagraph = end == text.length || breaks.contains(text.character(at: end - 1))
+            let extendingBackward = NSMaxRange(range) == NSMaxRange(current) && start < current.location
+            if start == marker.paragraph.location, endsOnParagraph {
+                // Whole items go with their markers.
+            } else if extendingBackward, marker.paragraph.location > 0 {
+                start = marker.paragraph.location - 1
+            } else {
+                start = marker.contentStart
+            }
+        }
+        // A selection lying inside one marker, such as a double-clicked bullet,
+        // becomes a caret before the item's text.
+        guard end > start else {
+            return NSRange(location: listMarker(at: range.location)?.contentStart ?? start, length: 0)
+        }
+        return NSRange(location: start, length: end - start)
     }
 
     /// Follows Appearance settings without replacing the text storage, moving the
@@ -364,6 +459,90 @@ final class MarkdownRichTextView: NSTextView {
         [palette.bodyText, palette.mutedText, palette.link, palette.strikethroughColor, palette.highlightColor, palette.page]
     }
 
+    /// Typing over whole paragraphs, as after a triple-click, replaces their text
+    /// but keeps the first item's marker and the last paragraph break, as Pages
+    /// and Word do. Otherwise the typed line runs into the next item's marker.
+    private func paragraphKeepingRange(for insertion: Any, replacing replacementRange: NSRange) -> NSRange? {
+        let selection = selectedRange()
+        guard !hasMarkedText(), selection.length > 0,
+              replacementRange.location == NSNotFound || replacementRange == selection else { return nil }
+        let incoming = (insertion as? NSAttributedString)?.string ?? insertion as? String ?? ""
+        guard incoming.rangeOfCharacter(from: CharacterSet(charactersIn: "\n\r\u{2029}")) == nil else { return nil }
+        let text = string as NSString
+        let breaks: [unichar] = [0x0A, 0x0D, 0x2029]
+        var start = selection.location, end = NSMaxRange(selection)
+        guard start == 0 || breaks.contains(text.character(at: start - 1)),
+              breaks.contains(text.character(at: end - 1)) else { return nil }
+        end -= 1
+        if let marker = listMarker(at: start) { start = min(marker.contentStart, end) }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Pasted or dropped list items keep their markers only where they begin a
+    /// line. Landing mid-line, the first pasted paragraph joins that line without
+    /// a marker of its own, as in Pages and Word. Landing inside a list item, every
+    /// line the paste starts is an item of that list, the rest of the item's line
+    /// included, so pasting items before an item's text reorders the list.
+    private func placingListItems(_ pasted: NSAttributedString, at target: NSRange) -> NSAttributedString {
+        let text = string as NSString
+        let breaks: [unichar] = [0x0A, 0x0D, 0x2029]
+        let location = target.location
+        guard location > 0, location <= text.length, !breaks.contains(text.character(at: location - 1)) else { return pasted }
+        let result = NSMutableAttributedString(attributedString: pasted)
+        let first = (pasted.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
+        result.deleteCharacters(in: NSRange(location: 0, length: MarkdownRichText.listMarkerLength(of: first, in: pasted)))
+
+        let destination = paragraphStyle(at: location - 1)
+        guard let destinationList = destination.textLists.last else { return result }
+        // Every line after the first: its start and its range in the paste, which
+        // is empty for the rest of the item's line after a trailing break.
+        let resultString = result.string as NSString
+        var lines: [NSRange] = []
+        var start = NSMaxRange(resultString.paragraphRange(for: NSRange(location: 0, length: 0)))
+        while start > 0, breaks.contains(resultString.character(at: start - 1)) {
+            let line = start < resultString.length ? resultString.paragraphRange(for: NSRange(location: start, length: 0)) : NSRange(location: start, length: 0)
+            lines.append(line)
+            if line.length == 0 { break }
+            start = NSMaxRange(line)
+        }
+        // Headings, tables, code and quotes keep their own shape.
+        let fits = lines.allSatisfy { line in
+            guard line.length > 0 else { return true }
+            let style = result.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle
+            return (style?.textBlocks.isEmpty ?? true) && result.attribute(.markdownHeading, at: line.location, effectiveRange: nil) == nil
+        }
+        guard !lines.isEmpty, fits else { return result }
+
+        // Pasted nesting is kept below this item's level; body lines join at it.
+        func depth(_ line: NSRange) -> Int {
+            line.length == 0 ? 0 : (result.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle)?.textLists.count ?? 0
+        }
+        let shallowest = lines.map(depth).filter { $0 > 0 }.min() ?? 1
+        var sublists: [ObjectIdentifier: NSTextList] = [:]
+        let destinationStart = text.paragraphRange(for: NSRange(location: location - 1, length: 0)).location
+        let destinationMarker = textStorage?.attributes(at: destinationStart, effectiveRange: nil) ?? typingAttributes
+        for line in lines.reversed() {
+            let base = line.length > 0 ? result.attributes(at: line.location, effectiveRange: nil) : destinationMarker
+            let old = base[.paragraphStyle] as? NSParagraphStyle ?? destination
+            var lists = destination.textLists
+            for source in old.textLists.dropFirst(shallowest) {
+                let list = sublists[ObjectIdentifier(source)] ?? NSTextList(source.kind, depth: lists.count + 1)
+                sublists[ObjectIdentifier(source)] = list
+                lists.append(list)
+            }
+            let style = document.style.listParagraphStyle(lists, from: old.textLists.isEmpty ? destination : old)
+            var markerAttributes = base
+            markerAttributes[.paragraphStyle] = style
+            // Numbers are rewritten once the paste lands.
+            let marker = NSAttributedString(string: "\t" + (lists.last ?? destinationList).marker(forItemNumber: 1) + "\t", attributes: markerAttributes)
+            let markerLength = MarkdownRichText.listMarkerLength(of: line, in: result)
+            if line.length > 0 { result.addAttribute(.paragraphStyle, value: style, range: line) }
+            result.replaceCharacters(in: NSRange(location: line.location, length: markerLength), with: marker)
+        }
+        return result
+    }
+
+
     private func drawn(_ colors: [NSColor]) -> [NSColor?] {
         var resolved: [NSColor?] = []
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -373,6 +552,16 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        var replacementRange = replacementRange
+        if let narrowed = paragraphKeepingRange(for: insertString, replacing: replacementRange) {
+            setSelectedRange(narrowed)
+            if replacementRange.location != NSNotFound { replacementRange = narrowed }
+        }
+        var insertString = insertString
+        if isPasting, let pasted = insertString as? NSAttributedString {
+            let target = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+            insertString = placingListItems(pasted, at: target)
+        }
         // Typing shortcuts rewrite delimiters already typed; with changes tracked
         // that would be a deletion and an insertion, so they type literally.
         let shortcutEligible = !isPasting && !hasMarkedText() && selectedRange().length == 0 && !isTrackingChanges
@@ -405,7 +594,6 @@ final class MarkdownRichTextView: NSTextView {
                 insertion = contextual.attributedSubstring(from: mapped)
             }
         }
-        var replacementRange = replacementRange
         if isTrackingChanges, !isApplyingTrackedEdit, !hasMarkedText() {
             // Typing or pasting over a selection: the selection becomes a deletion,
             // and what replaces it goes in after it, keeping its own formatting.
@@ -533,11 +721,62 @@ final class MarkdownRichTextView: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
-        if !protectsTableEdge(forward: false) { super.deleteBackward(sender) }
+        if protectsTableEdge(forward: false) { return }
+        if let storage = textStorage, selectedRange().length == 0 {
+            let selection = selectedRange()
+            let paragraph = (storage.string as NSString).paragraphRange(for: selection)
+            let style = paragraphStyle(at: paragraph.location)
+            // Only an item's own marker is taken apart here. A continuation paragraph
+            // or an empty last line deletes back into the line above as usual.
+            if paragraph.length > 0, !style.textLists.isEmpty {
+                let markerLength = MarkdownRichText.listMarkerLength(of: paragraph, in: storage)
+                if markerLength > 0, selection.location <= paragraph.location + markerLength {
+                    if style.textLists.count > 1 {
+                        adjustIndent(false)
+                    } else {
+                        var bodyAttributes = paragraph.location < storage.length
+                            ? storage.attributes(at: paragraph.location, effectiveRange: nil)
+                            : typingAttributes
+                        let bodyStyle = style.mutableCopy() as! NSMutableParagraphStyle
+                        bodyStyle.textLists = []
+                        bodyStyle.headIndent = 0
+                        bodyStyle.firstLineHeadIndent = 0
+                        bodyStyle.tabStops = document.style.bodyParagraphStyle.tabStops
+                        bodyAttributes[.paragraphStyle] = bodyStyle
+                        let markerRange = NSRange(location: paragraph.location, length: markerLength)
+                        let contentRange = NSRange(location: paragraph.location + markerLength, length: paragraph.length - markerLength)
+                        if replace(markerRange, with: NSAttributedString()) {
+                            let newParagraph = NSRange(location: paragraph.location, length: contentRange.length)
+                            if newParagraph.length > 0 {
+                                storage.addAttributes(bodyAttributes, range: newParagraph)
+                            }
+                            typingAttributes = bodyAttributes
+                            setSelectedRange(NSRange(location: paragraph.location, length: 0))
+                        }
+                    }
+                    return
+                }
+            }
+        }
+        super.deleteBackward(sender)
     }
 
+
+
     override func deleteForward(_ sender: Any?) {
-        if !protectsTableEdge(forward: true) { super.deleteForward(sender) }
+        if protectsTableEdge(forward: true) { return }
+        // At the end of a line, the next item's text joins this one without
+        // dragging its marker along into the middle of the line.
+        let selection = selectedRange()
+        if selection.length == 0, selection.location < (string as NSString).length,
+           [0x0A, 0x0D, 0x2029].contains((string as NSString).character(at: selection.location)),
+           let marker = listMarker(at: selection.location + 1) {
+            if replace(NSRange(location: selection.location, length: marker.contentStart - selection.location), with: NSAttributedString()) {
+                setSelectedRange(NSRange(location: selection.location, length: 0))
+            }
+            return
+        }
+        super.deleteForward(sender)
     }
 
     // MARK: Tables
@@ -748,12 +987,30 @@ final class MarkdownRichTextView: NSTextView {
 
     override func insertTab(_ sender: Any?) {
         returnRow = nil
-        if !moveToCell(forward: true) { super.insertTab(sender) }
+        if moveToCell(forward: true) { return }
+        let style = (typingAttributes[.paragraphStyle] as? NSParagraphStyle)
+            ?? (selectedRange().location < (textStorage?.length ?? 0)
+                ? textStorage?.attribute(.paragraphStyle, at: selectedRange().location, effectiveRange: nil) as? NSParagraphStyle
+                : nil)
+        if style?.textLists.isEmpty == false {
+            adjustIndent(true)
+        } else {
+            super.insertTab(sender)
+        }
     }
 
     override func insertBacktab(_ sender: Any?) {
         returnRow = nil
-        if !moveToCell(forward: false) { super.insertBacktab(sender) }
+        if moveToCell(forward: false) { return }
+        let style = (typingAttributes[.paragraphStyle] as? NSParagraphStyle)
+            ?? (selectedRange().location < (textStorage?.length ?? 0)
+                ? textStorage?.attribute(.paragraphStyle, at: selectedRange().location, effectiveRange: nil) as? NSParagraphStyle
+                : nil)
+        if style?.textLists.isEmpty == false || (style?.headIndent ?? 0) > 0 {
+            adjustIndent(false)
+        } else {
+            super.insertBacktab(sender)
+        }
     }
 
     /// Selects the next or previous cell's text; Tab in the last cell adds a row.
@@ -793,7 +1050,7 @@ final class MarkdownRichTextView: NSTextView {
     /// a bold-italic probe tells whether the change adds or removes each trait.
     override func changeFont(_ sender: Any?) {
         let manager = sender as? NSFontManager ?? .shared
-        let plain = NSFont.systemFont(ofSize: document.style.manuscript.body.size)
+        let plain = GlobalSerifAppearance.unstyledSystemFont(ofSize: document.style.manuscript.body.size)
         let full = manager.convert(plain, toHaveTrait: [.boldFontMask, .italicFontMask])
         let converted = (manager.traits(of: manager.convert(plain)), manager.traits(of: manager.convert(full)))
         for (trait, inline) in [(NSFontTraitMask.boldFontMask, MarkdownInlineStyle.strong), (.italicFontMask, .emphasis)] {
@@ -831,6 +1088,36 @@ final class MarkdownRichTextView: NSTextView {
             }
         }
         return allowed
+    }
+
+    /// Drops the equation at the caret, replacing any selection, as Pages does; it takes the
+    /// surrounding run's font and color. With `range`, retypesets the equation already there.
+    @discardableResult
+    func insertOrUpdateEquation(latex: String, at range: NSRange? = nil) -> Bool {
+        guard EquationAttachment.parses(latex), let storage = textStorage else { return false }
+        let target = range ?? selectedRange()
+        var attributes: [NSAttributedString.Key: Any]
+        if let range {
+            // Only the attachment itself changes; its run keeps its attributes.
+            guard range.length == 1, NSMaxRange(range) <= storage.length,
+                  storage.attribute(.attachment, at: range.location, effectiveRange: nil) is EquationAttachment else { return false }
+            attributes = storage.attributes(at: range.location, effectiveRange: nil)
+        } else {
+            // Not inside a code block, where an attachment would be stray.
+            guard !((typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last is MarkdownCodeBlock) else { return false }
+            attributes = typingAttributes
+            // An attachment is never part of a link or a code span.
+            attributes[.link] = nil
+            attributes[.markdownSpan] = nil
+            var inline = MarkdownInlineStyle(attributes)
+            inline.remove(.code)
+            inline.store(in: &attributes)
+            document.style.apply(to: &attributes)
+        }
+        attributes[.attachment] = EquationAttachment(latex: latex)
+        guard replace(target, with: NSAttributedString(string: "\u{FFFC}", attributes: attributes)) else { return false }
+        setSelectedRange(NSRange(location: target.location + 1, length: 0))
+        return true
     }
 
     /// Like tables, figures go after the current paragraph without replacing selected prose.
@@ -937,6 +1224,19 @@ final class MarkdownRichTextView: NSTextView {
         return (families.first ?? nil, families.count > 1)
     }
 
+    var codeFontSelection: (family: String?, mixed: Bool) {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else {
+            return (typingAttributes[.manuscriptMonoFont] as? String, false)
+        }
+        var families = Set<String?>()
+        storage.enumerateAttribute(.manuscriptMonoFont, in: range) { value, _, stop in
+            families.insert(value as? String)
+            if families.count > 1 { stop.pointee = true }
+        }
+        return (families.first ?? nil, families.count > 1)
+    }
+
     var selectedCapitalization: ManuscriptStyle.Capitalization? {
         let range = selectedRange()
         guard range.length > 0, let storage = textStorage else { return document.style.capitalization(for: typingAttributes) }
@@ -985,6 +1285,11 @@ final class MarkdownRichTextView: NSTextView {
     /// Sets the selection, or what's typed next, in `family`; nil returns it to the style's font.
     func setFontFamily(_ family: String?) {
         setFontAttribute(.manuscriptFont, value: family)
+    }
+
+    /// Sets code in the selection, or what's typed next, in `family`; nil returns it to the manuscript's mono font.
+    func setMonoFontFamily(_ family: String?) {
+        setFontAttribute(.manuscriptMonoFont, value: family)
     }
 
     private func setFontAttribute(_ key: NSAttributedString.Key, value: Any?) {
@@ -1182,6 +1487,100 @@ final class MarkdownRichTextView: NSTextView {
         setSelectedRange(NSRange(location: start, length: end - start))
     }
 
+    @objc func indentSelection(_ sender: Any?) {
+        adjustIndent(true)
+    }
+
+    @objc func outdentSelection(_ sender: Any?) {
+        adjustIndent(false)
+    }
+
+    /// Indents or outdents the selected paragraphs. The list around them comes
+    /// along so every item after a nesting change is renumbered in one edit.
+    func adjustIndent(_ indent: Bool) {
+        guard let storage = textStorage else { return }
+        let text = string as NSString
+        let selection = selectedRange()
+        let range = text.paragraphRange(for: selection)
+        // An empty last line has no paragraph to restyle; the next one typed takes the indent.
+        guard range.length > 0 else {
+            let sample = NSAttributedString(string: "X", attributes: typingAttributes)
+            let shifted = document.applyingIndent(indent, to: sample, editing: NSRange(location: 0, length: 1)).text
+            typingAttributes = shifted.attributes(at: 0, effectiveRange: nil)
+            return
+        }
+        let block = listBlock(around: range)
+        let edit = NSRange(location: range.location - block.location, length: range.length)
+        let original = storage.attributedSubstring(from: block)
+        let shifted = document.applyingIndent(indent, to: original, editing: edit)
+        guard !shifted.text.isEqual(to: original) else { NSSound.beep(); return }
+        // Paragraphs before the selection only seed numbering; they never change.
+        let replaced = NSRange(location: range.location, length: NSMaxRange(block) - range.location)
+        let replacement = shifted.text.attributedSubstring(from: NSRange(location: shifted.edit.location, length: shifted.text.length - shifted.edit.location))
+        func markerLength(_ text: NSAttributedString, at location: Int) -> Int {
+            MarkdownRichText.listMarkerLength(of: (text.string as NSString).paragraphRange(for: NSRange(location: location, length: 0)), in: text)
+        }
+        let markerChange = markerLength(shifted.text, at: shifted.edit.location) - markerLength(original, at: edit.location)
+        guard replace(replaced, with: replacement) else { return }
+        // Keep the caret or selection on the same text as markers change width.
+        let start = max(range.location, selection.location + markerChange)
+        let end = selection.length > 0 ? max(start, NSMaxRange(selection) + shifted.edit.length - edit.length) : start
+        setSelectedRange(NSRange(location: start, length: end - start))
+    }
+
+    /// `paragraphs` grown to take in the list items directly above and below them.
+    private func listBlock(around paragraphs: NSRange) -> NSRange {
+        guard let storage = textStorage else { return paragraphs }
+        let text = string as NSString
+        func isListItem(_ location: Int) -> Bool {
+            (storage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle)?.textLists.isEmpty == false
+        }
+        var block = paragraphs
+        while block.location > 0 {
+            let previous = text.paragraphRange(for: NSRange(location: block.location - 1, length: 0))
+            guard isListItem(previous.location) else { break }
+            block = NSUnionRange(previous, block)
+        }
+        while NSMaxRange(block) < storage.length, isListItem(NSMaxRange(block)) {
+            block = NSUnionRange(block, text.paragraphRange(for: NSRange(location: NSMaxRange(block), length: 0)))
+        }
+        return block
+    }
+
+    /// Rewrites the numbers of the list around `range` after items arrive or
+    /// leave, keeping the selection on the same text as markers change width.
+    /// Tracked changes leave numbers alone rather than record them as edits.
+    private func renumberList(around range: NSRange) {
+        guard let storage = textStorage, !isTrackingChanges, storage.length > 0 else { return }
+        let text = string as NSString
+        let clamped = NSRange(location: min(range.location, storage.length - 1), length: 0)
+        let block = listBlock(around: text.paragraphRange(for: NSUnionRange(clamped, NSRange(location: min(NSMaxRange(range), storage.length), length: 0))))
+        let original = storage.attributedSubstring(from: block)
+        let renumbered = document.applyingIndent(true, to: original, editing: NSRange(location: NSNotFound, length: 0)).text
+        guard renumbered.string != original.string else { return }
+        // Markers sit before each item's text, so a position keeps its paragraph
+        // and its distance from that paragraph's end.
+        func paragraphs(_ string: NSString) -> [NSRange] {
+            var result: [NSRange] = []
+            string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: [.byParagraphs, .substringNotRequired]) { _, _, enclosing, _ in
+                result.append(enclosing)
+            }
+            return result
+        }
+        let before = paragraphs(original.string as NSString), after = paragraphs(renumbered.string as NSString)
+        func mapped(_ location: Int) -> Int {
+            let local = location - block.location
+            guard local >= 0, local <= original.length, before.count == after.count,
+                  let index = before.firstIndex(where: { NSLocationInRange(local, $0) }) ?? (local == original.length ? before.indices.last : nil)
+            else { return location > NSMaxRange(block) ? location + renumbered.length - original.length : location }
+            return block.location + NSMaxRange(after[index]) - (NSMaxRange(before[index]) - local)
+        }
+        let selection = selectedRange()
+        guard replace(block, with: renumbered) else { return }
+        let start = mapped(selection.location), end = mapped(NSMaxRange(selection))
+        setSelectedRange(NSRange(location: start, length: max(0, end - start)))
+    }
+
     /// Body clears lists as well as headings.
     func setBodyStyle() {
         if listSelection.containsList { setListKind(nil) }
@@ -1209,6 +1608,21 @@ final class MarkdownRichTextView: NSTextView {
         NSPasteboard.PasteboardType.html.rawValue: .html, "Apple HTML pasteboard type": .html,
     ]
 
+    /// A drop renumbers its list once AppKit has removed the moved original,
+    /// so the edit never shifts text AppKit is still tracking.
+    private var isDropping = false
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDropping = true
+        defer { isDropping = false }
+        guard super.performDragOperation(sender) else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renumberList(around: self.selectedRange())
+        }
+        return true
+    }
+
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         isPasting = true
         defer { isPasting = false }
@@ -1224,12 +1638,14 @@ final class MarkdownRichTextView: NSTextView {
             pasted.removeAttribute(.commentID, range: NSRange(location: 0, length: pasted.length))
             document.style.restyle(pasted, in: NSRange(location: 0, length: pasted.length))
             insertText(pasted, replacementRange: selectedRange())
+            if !isDropping { renumberList(around: selectedRange()) }
             return true
         }
         if let documentType = Self.richPasteboardTypes[type.rawValue] {
             guard let data = pboard.data(forType: type),
                   let rich = try? NSAttributedString(data: data, options: [.documentType: documentType], documentAttributes: nil) else { return false }
             insertText(document.importing(rich), replacementRange: selectedRange())
+            if !isDropping { renumberList(around: selectedRange()) }
             return true
         }
         // Plain text pastes as typed.
@@ -1252,7 +1668,17 @@ final class MarkdownRichTextView: NSTextView {
             return super.writeSelection(to: pboard, type: type)
         }
         guard let storage = textStorage, selectedRange().length > 0 else { return false }
-        let selection = storage.attributedSubstring(from: selectedRange())
+        // List markers are layout, not text, so plain text carries only the items' words.
+        let selection = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: selectedRange()))
+        let copied = selection.string as NSString
+        var paragraphs: [NSRange] = []
+        copied.enumerateSubstrings(in: NSRange(location: 0, length: copied.length), options: [.byParagraphs, .substringNotRequired]) { _, _, paragraph, _ in
+            paragraphs.append(paragraph)
+        }
+        for paragraph in paragraphs.reversed() {
+            let markerLength = MarkdownRichText.listMarkerLength(of: paragraph, in: selection)
+            if markerLength > 0 { selection.deleteCharacters(in: NSRange(location: paragraph.location, length: markerLength)) }
+        }
         return pboard.setString(TrackedChanges.acceptedString(selection), forType: type)
     }
 

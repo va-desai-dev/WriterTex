@@ -19,13 +19,16 @@ struct SidebarToggleMenu<Tab: Hashable & Identifiable, TabLabel: View>: View {
     var body: some View {
         if tabs.count > 1 {
             Menu {
-                Picker("Sidebar", selection: tabSelection) {
-                    ForEach(tabs) { tab in
-                        tabLabel(tab).tag(tab)
+                ForEach(tabs) { tab in
+                    Button {
+                        selection = tab
+                        isShown = true
+                    } label: {
+                        tabLabel(tab)
+                            .tag(tab)
                     }
+                    .labelStyle(.titleAndIcon)
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
                 Divider()
                 Button(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar")) { isShown.toggle() }
             } label: {
@@ -33,6 +36,8 @@ struct SidebarToggleMenu<Tab: Hashable & Identifiable, TabLabel: View>: View {
             } primaryAction: {
                 isShown.toggle()
             }
+            .labelStyle(.iconOnly)
+            .menuStyle(.button)
             .menuIndicator(.hidden)
             .help(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar"))
         } else {
@@ -46,7 +51,12 @@ struct SidebarToggleMenu<Tab: Hashable & Identifiable, TabLabel: View>: View {
     }
 
     private var toggleLabel: some View {
-        Label(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar"), systemImage: "sidebar.leading")
+        Label {
+            Text(isShown ? String(localized: "Hide sidebar") : String(localized: "Show sidebar"))
+        } icon: {
+            Image(systemName: "sidebar.leading")
+                .foregroundStyle(AppTheme.shared.foreground)
+        }
     }
 
     /// Picking a tab from the menu also brings the sidebar back.
@@ -145,11 +155,16 @@ struct SidebarTabCommands: Commands {
 struct InspectorTabCommands: Commands {
     @FocusedValue(\.inspectorTabs) private var tabs
     @FocusedValue(\.inspectorIsShown) private var isShown
+    @FocusedValue(\.sidebarTabs) private var sidebarTabs
 
     var body: some Commands {
         CommandGroup(after: .sidebar) {
             if let tabs, tabs.items.count > 1 {
-                Divider()
+                // The sidebar tabs above already end with a divider; SwiftUI
+                // doesn't merge adjacent ones, so two would stack up.
+                if (sidebarTabs?.items.count ?? 0) <= 1 {
+                    Divider()
+                }
                 ForEach(Array(tabs.items.prefix(9).enumerated()), id: \.element.id) { index, item in
                     let isThisItemOpen = (isShown?.wrappedValue ?? false) && tabs.selectedID == item.id
                     Toggle(isThisItemOpen

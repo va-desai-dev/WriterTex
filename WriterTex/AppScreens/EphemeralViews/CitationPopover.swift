@@ -18,15 +18,18 @@ struct CitationInsertionCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(entry.key)
                             .monospaced()
+                            .fontDesign(.serif)
                             .foregroundStyle(.foreground)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(entry.citation.title.isEmpty ? entry.key : entry.citation.title)
                             .font(.caption)
+                            .fontDesign(.serif)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Text(entry.citation.summary)
                             .font(.caption)
+                            .fontDesign(.serif)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -43,6 +46,7 @@ struct CitationInsertionCard: View {
                 if matches.isEmpty {
                     Text(library.entries.isEmpty ? String(localized: "No references in this bibliography") : String(localized: "No matches"))
                         .font(.callout)
+                        .fontDesign(.serif)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -73,6 +77,7 @@ struct CitationInsertionCard: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             .textFieldStyle(.plain)
+            .fontDesign(.serif)
             .lineLimit(1)
             .focusEffectDisabled()
             .focused($searchIsFocused)
@@ -89,6 +94,7 @@ struct CitationInsertionCard: View {
                 .foregroundStyle(Color.secondary)
                 .buttonStyle(.plain)
                 .font(.system(size: 10))
+                .fontDesign(.serif)
             }
         }
         .padding(.vertical, 5)
@@ -126,6 +132,7 @@ struct CitationPopover: View {
                     Reference(entry: entry)
                         .padding(.vertical, 10)
                         .padding(.horizontal, 10)
+                    Divider()
                 }
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -139,39 +146,57 @@ struct CitationPopover: View {
 
     private struct Reference: View {
         let entry: BibEntry
+        @State private var isHovered = false
+
 
         var body: some View {
             let citation = entry.citation
             VStack(alignment: .leading, spacing: 4) {
                 Text(citation.title)
                     .font(.headline)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .fontDesign(.serif)
+                    .foregroundStyle(.primary)
                 if let names = Self.names(citation) {
                     Text(names)
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .fontDesign(.serif)
+                        .foregroundStyle(.secondary)
+                        .fontWeight(.semibold)
                 }
                 if let source = Self.source(citation) {
                     Text(source)
                         .font(.callout)
+                        .fontDesign(.serif)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .italic()
                 }
                 if let link = Self.link(citation) {
-                    Link(link.label, destination: link.url)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    Link(destination: link.url) {
+                        Text(link.label)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .font(.callout)
+                            .fontDesign(.serif)
+                            .underline(isHovered, pattern: .solid, color: Color(NSColor.linkColor))
+                            .foregroundStyle(
+                                !isHovered ? .primary.opacity(0.5) : Color(NSColor.linkColor)
+                            )
+                    }
+                    .onHover { hovering in
+                        isHovered = hovering
+                    }
                 }
                 HStack(spacing: 6) {
                     Text(entry.key)
+                        .fontDesign(.serif)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    Spacer()
                     if entry.isDuplicateKey {
                         Label("Duplicate key", systemImage: "exclamationmark.triangle")
                             .font(.caption2)
+                            .fontDesign(.serif)
                             .foregroundStyle(.orange)
                     }
                 }
@@ -182,10 +207,19 @@ struct CitationPopover: View {
 
         /// Every author, or the editors when there are none.
         static func names(_ citation: Citation) -> String? {
-            if !citation.authors.isEmpty { return citation.authors.map(\.display).joined(separator: ", ") }
+            if !citation.authors.isEmpty {
+                let allButLast = citation.authors.dropLast(1)
+                if citation.authors.count == 1 { return citation.authors.map(\.display).joined() }
+                let appendedFirstTillLast = allButLast.map(\.display).joined(separator: ", ")
+                if let last = citation.authors.last {
+                    return appendedFirstTillLast + ", & " + last.display
+                }
+            }
             guard !citation.editors.isEmpty else { return nil }
             let editors = citation.editors.map(\.display).joined(separator: ", ")
-            return editors + (citation.editors.count == 1 ? " (Ed.)" : " (Eds.)")
+            return citation.editors.count == 1
+                ? String(localized: "\(editors) (Ed.)", comment: "Editor's name followed by the singular editor abbreviation.")
+                : String(localized: "\(editors) (Eds.)", comment: "Editors' names followed by the plural editor abbreviation.")
         }
 
         /// "Journal, 12(3), 45–67 · 2020": the venue, then where in it, then when.
@@ -194,7 +228,7 @@ struct CitationPopover: View {
             if let issue = citation.issue { location += "(\(issue))" }
             let venue = [citation.containerTitle ?? citation.publisher, location, citation.page]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-            let parts = [venue, citation.year ?? "n.d."].filter { !$0.isEmpty }
+            let parts = [venue, citation.year ?? String(localized: "n.d.", comment: "Abbreviation for no date in reference metadata.")].filter { !$0.isEmpty }
             return parts.joined(separator: " · ")
         }
 

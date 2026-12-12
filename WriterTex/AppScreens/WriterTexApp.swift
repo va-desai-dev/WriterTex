@@ -7,13 +7,32 @@
 
 import SwiftUI
 import Combine
+import ObjectiveC
 
-enum ActiveWorkspaceType {
+enum ActiveWorkspaceType: CaseIterable, Identifiable, Hashable, Sendable {
+    var id: Int { self.hashValue }
+
     case welcome
     case manuscript
     case notebook
     case settings
     case biblibrary
+    var importableTypes: [Self] {
+        let i: [ActiveWorkspaceType] = [.biblibrary, .notebook]
+        return i
+    }
+    var editableTypes: [Self] {
+        let e: [ActiveWorkspaceType] = [.biblibrary, .manuscript, .notebook]
+        return e
+    }
+    func areWorkspaces(for workspace: Self) -> Bool {
+        if editableTypes.contains(workspace) { return true }
+        return false
+    }
+    func canImport(for workspace: Self) -> Bool {
+        if importableTypes.contains(workspace) { return true }
+        return false
+    }
 }
 
 struct WorkspaceTypeKey: FocusedValueKey {
@@ -51,10 +70,15 @@ struct WriterTexApp: App {
     @Environment(\.openWindow) private var openWindow
     @StateObject private var sessionManager = WorkspaceSessionManager()
 
+
+
     static let welcomeID = "welcome"
 
     init() {
+        GlobalSerifAppearance.install()
         AppDefaults.register()
+        // Starts following the main window before the first one opens.
+        _ = MainWindowCommands.shared
         _ = BibLibraryStore.shared
     }
 
@@ -63,6 +87,7 @@ struct WriterTexApp: App {
             EntryView()
                 .tint(Color.accentColor)
                 .focusedSceneValue(\.workspaceType, .welcome)
+                .fontDesign(.serif)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
@@ -71,12 +96,14 @@ struct WriterTexApp: App {
         .commands {
             CommandGroup(replacing: .newItem) { NewDocumentCommands() }
             TextEditingCommands()
-            // Always installed; each decides from the key window's workspace whether
-            // to show itself. Reading focus here instead would re-evaluate every scene
+            // Always installed and only disabled, never removed, so their shortcuts
+            // stay registered. They act on the main window's `MainWindowCommands`
+            // context. Reading focus here instead would re-evaluate every scene
             // whenever the key window changes, rebuilding windows mid-open.
             ManuscriptCommands()
             NotebookCommands()
             ResearchLibraryCommands()
+            ImportExportCommandGroup()
             // View ▸ Show/Hide Sidebar (⌃⌘S) and Inspector (⌃⌘I), handled
             // natively by NavigationSplitView and `.inspector`.
             SidebarCommands()
@@ -89,6 +116,14 @@ struct WriterTexApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+            CommandGroup(after: .help) {
+                Divider()
+                Button("Reset All Tips") {
+                    withAnimation {
+                        TipStore.shared.resetAll()
+                    }
+                }
+            }
         }
         DocumentGroup(newDocument: { ManuscriptFile() }) { file in
             ManuscriptWindow(file: file.document, fileURL: file.fileURL)
@@ -96,6 +131,7 @@ struct WriterTexApp: App {
                 .tint(Color.accentColor)
                 .frame(minHeight: 420)
                 .focusedSceneValue(\.workspaceType, .manuscript)
+                .fontDesign(.serif)
         }
         .defaultSize(width: 1100, height: 720)
         DocumentGroup(newDocument: { NotebookFile() }) { file in
@@ -103,6 +139,8 @@ struct WriterTexApp: App {
                 .tint(Color.accentColor)
                 .frame(minHeight: 420)
                 .focusedSceneValue(\.workspaceType, .notebook)
+                .fontDesign(.serif)
+            
         }
         .defaultSize(width: 1100, height: 720)
         WindowGroup("Research Library", id: "research-library") {
@@ -110,16 +148,19 @@ struct WriterTexApp: App {
                 .tint(Color.accentColor)
                 .frame(minHeight: 420)
                 .focusedSceneValue(\.workspaceType, .biblibrary)
+                .fontDesign(.serif)
         }
         .defaultSize(width: 1100, height: 720)
         MenuBarExtra("CiteTex", systemImage: "safari", isInserted: .constant(!citeTex.targets.isEmpty)) {
             CiteTexMenu(targets: citeTex)
+                .fontDesign(.serif)
         }
         Window("WriterTex Settings", id: "settings") {
             IDESettingsView()
                 .background(AppTheme.shared.windowBackground)
                 .tint(Color.accentColor)
                 .focusedSceneValue(\.workspaceType, .settings)
+                .fontDesign(.serif)
         }
         .persistentSystemOverlays(.automatic)
         .restorationBehavior(.disabled)
@@ -135,315 +176,74 @@ public extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-/// The notebook's analyses and data mutations. They open the key notebook
-/// window's composer or mutation sheet, and are disabled while no notebook
-/// window with data is in front.
-private struct NotebookCommands: Commands {
-    @FocusedValue(\.notebookSession) private var model
-    @FocusedValue(\.notebookComposing) private var composing
-    @FocusedValue(\.notebookMutating) private var mutating
-    @FocusedValue(\.notebookImporting) private var importing
-    @FocusedValue(\.notebookExporter) private var exporter
-    @FocusedValue(\.workspaceType) private var workspace
+import SwiftUI
+import AppKit
 
-    private var hasData: Bool { !(model?.availableDatasets.isEmpty ?? true) }
+@Observable
+final class ActiveDocumentRegistry {
+    static let shared = ActiveDocumentRegistry()
 
-    private func onPick(_ kind: AnalysisOperationKind) { composing?.wrappedValue = kind }
+    // Tracks the currently active document window (never drops on toolbar/table focus)
+    private(set) var mainWindowID: ObjectIdentifier?
 
-    @ViewBuilder
-    private func familyMenu(_ family: AnalysisOperationKind.Family) -> some View {
-        Menu {
-            ForEach(family.kinds) { kind in
-                Button(kind.title) { onPick(kind) }
-            }
-        } label: {
-            Label(family.displayName, systemImage: family.systemImage)
-        }
-        .disabled(!hasData)
+    // Weakly maps each NSWindow to that window's document state
+    private var entries: [ObjectIdentifier: WeakEntry] = [:]
+
+    struct Entry {
+        var workspace: ActiveWorkspaceType
+        var bibLibrary: BibLibrary?
+        var importCSV: (() -> Void)?
+        var exportAction: (() -> Void)?
     }
 
-    private var corrTests: [AnalysisOperationKind.Family] {
-        [.regression, .correlate]
-    }
-    private var compMeans: [AnalysisOperationKind.Family] {
-        [.compareMeans, .categorical]
-    }
-
-    @ViewBuilder
-    private func combineMenu(_ families: [AnalysisOperationKind.Family], title: LocalizedStringKey, symbol: String) -> some View {
-        Menu {
-            ForEach(families, id: \.self) { family in
-                ForEach(family.kinds) { kind in
-                    Button(kind.title) { onPick(kind) }
-                }
-            }
-        } label: {
-            Label(title, systemImage: symbol)
-        }
-        .disabled(!hasData)
-    }
-
-    var body: some Commands {
-        if workspace == .notebook {
-            CommandMenu("Analyze") {
-                Button("Run All") {
-                    if let model { Task { await model.runAll() } }
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(!(model.map { model in model.steps.contains { model.canRun($0) } && model.runningSteps.isEmpty } ?? false))
-                Divider()
-                Menu {
-                    ForEach(DataMutation.allCases) { mutation in
-                        Button(mutation.displayName + "…") { mutating?.wrappedValue = mutation }
-                    }
-                } label: {
-                    Label("Compute", systemImage: "function")
-                }
-                .disabled(!hasData)
-                Divider()
-
-                familyMenu(.describe)
-                combineMenu(compMeans, title: "Compare", symbol: "chart.pie")
-                combineMenu(corrTests, title: "Correlate", symbol: "chart.dots.scatter")
-            }
-            CommandGroup(after: .importExport) {
-                Button("Import CSV…") { importing?.wrappedValue = true }
-                    .disabled(importing == nil)
-                    .keyboardShortcut("i", modifiers: [.option, .command])
-                Button("Export to New Manuscript…") { exporter?.exportManuscript() }
-                    .disabled(model?.results.isEmpty ?? true)
-                    .keyboardShortcut("e", modifiers: .option)
-                Button("Export as Markdown Report…") { exporter?.exportReport() }
-                    .disabled(model?.results.isEmpty ?? true)
-                    .keyboardShortcut("e", modifiers: [.option, .shift])
-                Button("Export R Script…") { exporter?.exportRScript() }
-                    .disabled(model?.steps.isEmpty ?? true)
-                    .keyboardShortcut("e", modifiers: [.command, .option])
-            }
+    private final class WeakEntry {
+        weak var window: NSWindow?
+        var entry: Entry
+        init(window: NSWindow, entry: Entry) {
+            self.window = window
+            self.entry = entry
         }
     }
-}
 
-/// The manuscript editor's own commands. They act on the key window's editor
-/// and are disabled while no manuscript window is in front.
-private struct ManuscriptCommands: Commands {
-    @FocusedValue(\.editorSession) private var session
-    @FocusedValue(\.showsExport) private var showsExport
-    @FocusedValue(\.workspaceType) private var workspace
-    @Environment(\.openWindow) private var openWindow
+    var current: Entry? {
+        guard let id = mainWindowID else { return nil }
+        return entries[id]?.entry
+    }
 
+    init() {
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeMainNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            self?.mainWindowID = ObjectIdentifier(window)
+            self?.pruneClosedWindows()
+        }
 
-    var body: some Commands {
-        if workspace == .manuscript {
-            CommandGroup(after: .importExport) {
-                Button("Export…") { showsExport?.wrappedValue = true }
-                    .keyboardShortcut("e", modifiers: .command)
-                    .disabled(showsExport == nil)
-            }
-            CommandGroup(after: .textEditing) {
-                Button("Insert Citation…") { session?.insertCitation() }
-                    .keyboardShortcut("k", modifiers: [.command, .shift])
-                    .disabled(session?.hasManuscriptEditor != true)
-            }
-            CommandGroup(after: .pasteboard) {
-                Button {
-                    session?.promptInsertFigure()
-                } label: {
-                    Label("Insert Figure", systemImage: "photo.badge.plus")
-                }
-                .disabled(!(session?.canInsertTable ?? false))
-                .help("Insert Figure")
-                Button { session?.insertTable() } label: {
-                    Label("Insert Table", image: "table.fill.plus")
-                }
-                .disabled(!(session?.canInsertTable ?? false))
-                .help("Insert Table")
-            }
-            CommandMenu("Format") {
-                Menu("Font") {
-                    inlineStyleToggle("Bold", .strong)
-                        .keyboardShortcut("b", modifiers: .command)
-                    inlineStyleToggle("Italic", .emphasis)
-                        .keyboardShortcut("i", modifiers: .command)
-                    inlineStyleToggle("Underline", .underline)
-                        .keyboardShortcut("u", modifiers: .command)
-                    Divider()
-                    inlineStyleToggle("Strikethrough", .strikethrough)
-                        .keyboardShortcut("x", modifiers: [.command, .shift])
-                    inlineStyleToggle("Monospaced", .code)
-                        .keyboardShortcut("m", modifiers: [.command, .shift])
-                    inlineStyleToggle("Highlight", .highlight)
-                        .keyboardShortcut("h", modifiers: [.command, .shift])
-                    Divider()
-                    inlineStyleToggle("Subscript", .subScript)
-                        .keyboardShortcut("+", modifiers: [.command, .shift])
-                    inlineStyleToggle("Superscript", .superScript)
-                        .keyboardShortcut("-", modifiers: [.command, .shift])
-                }
-                Menu("Text") {
-                    ForEach(1...6, id: \.self) { level in
-                        Toggle(
-                            isOn: Binding(
-                                get: {
-                                    !(
-                                        (session?.isBlockQuote ?? false) || (session?.isCodeBlock ?? false)
-                                    ) && session?.selectedListKind == nil && session?.selectedHeadingLevel == level
-                                },
-                                set: { isOn in
-                                    session?.setHeadingLevel(isOn ? level : 0)
-                                }
-                            )
-                        ) {
-                            Text("Heading \(level)")
-                        }
-                        .keyboardShortcut(KeyEquivalent(Character("\(level)")), modifiers: [.command, .option])
-                        .disabled(session?.hasManuscriptEditor != true || session?.canSetHeadingLevel != true)
-                    }
-                    Toggle(
-                        "Body",
-                        isOn: Binding(
-                            get: {
-                                !(
-                                    (session?.isBlockQuote ?? false) || (session?.isCodeBlock ?? false)
-                                ) && !(session?.selectionContainsList ?? false) && session?.selectedHeadingLevel == 0
-                            },
-                            set: { _ in
-                                session?.setBodyStyle()
-                            }
-                        )
-                    )
-                    .keyboardShortcut("0", modifiers: [.command, .option])
-                    .disabled(session?.canSetBodyStyle != true)
-                }
-                Divider()
-                Toggle("Make Block Quote", isOn: Binding(
-                    get: { session?.isBlockQuote ?? false },
-                    set: { session?.setBlockQuote($0) }
-                ))
-                .keyboardShortcut("9", modifiers: [.command, .shift])
-                .disabled(session?.canSetBlockQuote != true)
-                Toggle("Make Code Block", isOn: Binding(
-                    get: { session?.isCodeBlock ?? false },
-                    set: { session?.setCodeBlock($0) }
-                ))
-                .disabled(session?.canSetCodeBlock != true)
-                Menu("Text Alignment") {
-                    if !(session?.selectionInTable ?? true) {
-                        Toggle(isOn: alignmentBinding(for: .left)) {
-                            Label("Align Left", systemImage: "text.alignleft")
-                        }
-                        .labelStyle(.titleAndIcon)
-                        Toggle(isOn: alignmentBinding(for: .center)) {
-                            Label("Align Center", systemImage: "text.aligncenter")
-                        }
-                        .labelStyle(.titleAndIcon)
-                        Toggle(isOn: alignmentBinding(for: .right)) {
-                            Label("Align Right", systemImage: "text.alignright")
-                        }
-                        .labelStyle(.titleAndIcon)
-                        Toggle(isOn: alignmentBinding(for: .justified)) {
-                            Label("Justify Text", systemImage: "text.justify")
-                        }
-                        .labelStyle(.titleAndIcon)
-                    } else {
-                        alignmentToggle(.left, title: "Align Left", systemImage: "text.alignleft")
-                        alignmentToggle(.center, title: "Align Center", systemImage: "text.aligncenter")
-                        alignmentToggle(.right, title: "Align Right", systemImage: "text.alignright")
-                        Toggle(isOn: alignmentBinding(for: .natural)) {
-                            Label("Justify Text", systemImage: "text.justify")
-                        }
-                        .disabled(true)
-                    }
-                }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            let id = ObjectIdentifier(window)
+            self?.entries.removeValue(forKey: id)
+            if self?.mainWindowID == id {
+                self?.mainWindowID = NSApp.mainWindow.map(ObjectIdentifier.init)
             }
         }
     }
 
-    private func alignmentBinding(for alignment: NSTextAlignment) -> Binding<Bool> {
-        Binding(
-            get: { session?.paragraphAlignment == alignment },
-            set: { isOn in
-                if isOn { session?.alignParagraph(alignment) }
-            }
-        )
-    }
-
-    private func alignmentToggle(_ alignment: MarkdownRichText.TableAlignment,
-                                 title: LocalizedStringKey, systemImage: String) -> some View {
-        Toggle(isOn: Binding(get: {
-            session?.selectedColumnAlignment == alignment
-        }, set: { _ in
-            session?.alignColumn(alignment)
-        })) {
-            Label(title, systemImage: systemImage)
-        }
-        .help(title)
-    }
-
-    private var alignmentImage: String {
-        switch session?.paragraphAlignment {
-            case .left: "text.alignleft"
-            case .right: "text.alignright"
-            case .center: "text.aligncenter"
-            case .justified: "text.justify"
-            default: "text.alignleft"
+    func register(window: NSWindow, entry: Entry) {
+        let id = ObjectIdentifier(window)
+        entries[id] = WeakEntry(window: window, entry: entry)
+        if NSApp.mainWindow === window || mainWindowID == nil {
+            mainWindowID = id
         }
     }
 
-    private func inlineStyleToggle(_ title: LocalizedStringKey, _ style: MarkdownInlineStyle) -> some View {
-        Toggle(title, isOn: Binding(
-            get: { session?.selectedInlineStyle.contains(style) ?? false },
-            set: { session?.setInlineStyle(style, enabled: $0) }
-        ))
-        .disabled(session?.hasManuscriptEditor != true)
-    }
-}
-
-
-/// File ▸ New for each kind of document, and the welcome window. Open and
-/// the rest of the File menu come from the document groups.
-private struct NewDocumentCommands: View {
-    @Environment(\.newDocument) private var newDocument
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Button(LocalizedStringResource(stringLiteral:"Homepage")) { openWindow(id: WriterTexApp.welcomeID) }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
-        Divider()
-        Button(LocalizedStringResource(stringLiteral: "New Manuscript")) {
-            AppModes.files.makeNew(with: newDocument)
-        }
-        .keyboardShortcut("n", modifiers: .command)
-        Button(LocalizedStringResource(stringLiteral:"New Analysis Notebook")) { AppModes.notebook.makeNew(with: newDocument) }
-            .keyboardShortcut("n", modifiers: [.command, .option])
-        Button("Research Library") { openWindow(id: "research-library") }
-    }
-}
-
-private struct ResearchLibraryCommands: Commands {
-    @FocusedValue(\.researchLibrary) private var workspace
-    @Bindable private var styles = CitationStyleLibrary.shared
-
-    var body: some Commands {
-        if let workspace {
-            CommandGroup(after: .importExport) {
-                Button("Import .bib Files…", action: workspace.chooseBibliographies)
-                    .keyboardShortcut("i", modifiers: [.option, .command])
-                Button("Export Selected .bib…", action: workspace.exportSelection)
-                    .disabled(workspace.selection == nil)
-            }
-            CommandMenu("Citations") {
-                Picker("Citation Style", selection: $styles.selectedID) {
-                    ForEach(styles.styles) { style in
-                        Text(style.title).tag(style.id)
-                    }
-                    Divider()
-                }
-                .pickerStyle(.inline)
-                Button("Get Styles…") {
-                    workspace.isStylesSheetOpen = true
-                }
-            }
-        }
+    private func pruneClosedWindows() {
+        entries = entries.filter { $0.value.window != nil }
     }
 }

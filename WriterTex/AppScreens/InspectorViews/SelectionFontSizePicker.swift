@@ -20,6 +20,7 @@ struct FontSizeField: View {
                     session.setFontSize(newValue)
                 }
             )
+            .foregroundStyle(Color.foreground)
             .frame(width: 68)
 
             Stepper(
@@ -31,6 +32,7 @@ struct FontSizeField: View {
                 in: 1...512,
                 step: 1
             )
+            .foregroundStyle(Color.foreground)
             .labelsHidden()
             .controlSize(.mini)
         }
@@ -56,7 +58,7 @@ private struct PagesFontSizeComboBox: NSViewRepresentable {
     func makeNSView(context: Context) -> NSComboBox {
         let combo = NSComboBox()
         combo.controlSize = .small
-        combo.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        combo.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         combo.alignment = .right
         combo.usesDataSource = false
         combo.completes = false

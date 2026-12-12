@@ -168,11 +168,11 @@ nonisolated struct BibDocument: Sendable {
         var summary: String {
             var bits: [String] = []
             if !added.isEmpty {
-                bits.append(added.count == 1 ? "Added @\(added[0])" : "Added \(added.count) entries")
+                bits.append(added.count == 1 ? String(localized: "Added @\(added[0])") : String(localized: "Added \(added.count) entries"))
             }
-            if skipped > 0 { bits.append("skipped \(skipped) already present") }
-            if renamed > 0 { bits.append("disambiguated \(renamed) clashing keys") }
-            return bits.isEmpty ? "Nothing to add." : bits.joined(separator: ", ") + "."
+            if skipped > 0 { bits.append(String(localized: "skipped \(skipped) already present")) }
+            if renamed > 0 { bits.append(String(localized: "disambiguated \(renamed) clashing keys")) }
+            return bits.isEmpty ? String(localized: "Nothing to add.") : bits.joined(separator: ", ") + "."
         }
     }
 

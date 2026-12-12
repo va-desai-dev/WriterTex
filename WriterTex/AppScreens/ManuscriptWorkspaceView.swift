@@ -80,6 +80,7 @@ struct ManuscriptWorkspaceView: View {
     @State private var showsExport = false
     var outputDirectory: (@MainActor @Sendable () async throws -> URL)? = nil
 
+
     @State private var headings: [DecodedHeading] = []
     @State private var showsPathMaker = false
 
@@ -91,12 +92,32 @@ struct ManuscriptWorkspaceView: View {
                     bibliography: session.bibliography
                 )
                 .overlay(alignment: .top) {
+                    InlineTipBanner(tip: AppTip.researchAndEditor(.editorToolbarStyles))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .top) {
+                    InlineTipBanner(tip: AppTip.researchAndEditor(.editorToolbarSymbols))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.researchAndEditor(.editorToolbarReview))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.researchAndEditor(.editorToolbarInsert))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .topTrailing) {
+                    InlineTipBanner(tip: AppTip.researchAndEditor(.export))
+                        .frame(maxWidth: 350)
+                }
+                .overlay(alignment: .center) {
                     if editorSession.isZooming {
                         let valueChip = TextZoomer.ZoomLvl(rawValue: editorSession.textZoom)
                         Group {
                             if let label = valueChip?.label {
                                 Text(label)
-                                    .font(.system(.title3, design: .rounded, weight: .bold))
+                                    .font(.system(.title3, design: .serif, weight: .bold))
                                     .monospacedDigit()
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
@@ -106,7 +127,7 @@ struct ManuscriptWorkspaceView: View {
                                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
                             } else {
                                 Text(editorSession.textZoom, format: .percent.precision(.fractionLength(0)))
-                                    .font(.system(.title3, design: .rounded, weight: .bold))
+                                    .font(.system(.title3, design: .serif, weight: .bold))
                                     .monospacedDigit()
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
@@ -164,17 +185,27 @@ struct ManuscriptWorkspaceView: View {
                 Label {
                     Text(tab.title)
                 } icon: {
-                    if let image = tab.nsImage { Image(nsImage: image) }
+                    if sidebarSelection == tab {
+                        Image(systemName: "checkmark")
+                    } else {
+                        if let image = tab.nsImage {
+                            Image(nsImage: image)
+                                .tint(AppTheme.shared.foreground)
+                        }
+                    }
                 }
             }
         }
-        .focusedSceneValue(\.editorSession, editorSession)
+        .menuCommands(WindowCommandContext(
+            workspace: .manuscript,
+            editor: editorSession,
+            showsExport: $showsExport
+        ))
         .focusedSceneValue(\.sidebarTabs, SidebarTabsCommandContext(
             tabs: SidebarTabs.allCases,
             selection: $sidebarSelection,
             title: \.title
         ))
-        .focusedSceneValue(\.showsExport, $showsExport)
         .focusedSceneValue(\.inspectorTabs, SidebarTabsCommandContext(
             tabs: WritingInspectorSubtabs.allCases,
             selection: $writingSubselection,
@@ -194,9 +225,14 @@ struct ManuscriptWorkspaceView: View {
         }
         .sheet(isPresented: $showsPathMaker) {
             PathDiagramEditorView() { image in
-                editorSession.insertFigure(image: image, alt: "Path model")
+                editorSession.insertFigure(image: image, alt: String(localized: "Path model"))
             }
             .presentationBackground(AppTheme.shared.paneBackground)
+        }
+        .sheet(item: $editorSession.editingEquation) { draft in
+            EquationEditorSheet(draft: draft) { updatedDraft in
+                editorSession.commitEquation(updatedDraft)
+            }
         }
         .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
             session.file.undoManager = undoManager
@@ -267,7 +303,3 @@ struct ManuscriptWorkspaceView: View {
     }
 }
 
-extension FocusedValues {
-    /// The key manuscript window's export sheet, for File ▸ Export… (⌘E).
-    @Entry var showsExport: Binding<Bool>?
-}

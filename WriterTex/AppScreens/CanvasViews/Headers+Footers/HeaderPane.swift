@@ -176,69 +176,13 @@ struct TextZoomer: View {
     }
 }
 
-#if !os(macOS)
-struct TextZoomer: View {
-    let session: EditorSession
 
-    var body: some View {
-        if #available(macOS 26.0, *) {
-            Slider(
-                value: Binding(get: { session.textZoom }, set: { session.setTextZoom($0) }),
-                in: CGFloat(0.5)...CGFloat(3.0),
-                step: CGFloat(0.1),
-                neutralValue: CGFloat(1.0),
-                label: {
-                    Text("Text Zoom")
-                },
-                tick: { value in
-                    if abs(value - 1.0) < 0.001 {
-                        SliderTick(value) {
-                            Text("100%")
-                        }
-                    } else {
-                        SliderTick(value)
-                    }
-                }
-            )
-            .labelsHidden()
-            .frame(width: 130)
-            .accessibilityLabel("Text Zoom")
-            .accessibilityValue(
-                Text(session.textZoom, format: .percent.precision(.fractionLength(0)))
-            )
-            .help("Enlarge text for reading without changing document font sizes.")
-            .simultaneousGesture(
-                TapGesture(count: 2)
-                    .onEnded {
-                        withAnimation(.interpolatingSpring) {
-                            session.setTextZoom(1.0)
-                        }
-                    }
-            )
-        } else {
-            Slider(value: Binding(get: { session.textZoom }, set: { session.setTextZoom($0) }), in: 0.5...3, step: 0.1)
-                .frame(width: 130)
-                .accessibilityLabel("Text Zoom")
-                .accessibilityValue(Text(session.textZoom, format: .percent.precision(.fractionLength(0))))
-                .help("Enlarge text for reading without changing document font sizes.")
-                .simultaneousGesture(
-                    TapGesture(count: 2)
-                        .onEnded {
-                            withAnimation(.interpolatingSpring) {
-                                session.setTextZoom(1.0)
-                            }
-                        }
-                )
-        }
-    }
-}
-#endif
-
-struct RTFToolbar: CustomizableToolbarContent {
+struct RTFToolbar: ToolbarContent {
     let session: EditorSession
     private let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen, medium: .editor)
-    @Binding var showsPathMaker: Bool
     @State private var confirmsDeleteAll = false
+    @Binding var showsPathMaker: Bool
+
 
 
     private func blockQuoteBarImage() -> NSImage {
@@ -317,108 +261,35 @@ struct RTFToolbar: CustomizableToolbarContent {
         .help("Paragraph Style")
     }
 
-    private func alignmentBinding(for alignment: NSTextAlignment) -> Binding<Bool> {
-        Binding(
-            get: { session.paragraphAlignment == alignment },
-            set: { isOn in
-                if isOn { session.alignParagraph(alignment) }
-            }
-        )
-    }
-
-    private var alignmentImage: String {
-        switch session.paragraphAlignment {
-            case .left: "text.alignleft"
-            case .right: "text.alignright"
-            case .center: "text.aligncenter"
-            case .justified: "text.justify"
-            default: "text.alignleft"
+    var body: some ToolbarContent {
+        ToolbarItem(id: "zoom-scale", placement: .navigation) {
+            TextZoomer(session: session)
         }
-    }
-    private func inlineBinding(for inline: MarkdownInlineStyle) -> Binding<Bool> {
-        Binding(
-            get: { session.selectedInlineStyle.contains(inline) },
-            set: { session.setInlineStyle(inline, enabled: $0) }
-        )
-    }
-
-    var body: some CustomizableToolbarContent {
         if !session.selectionInTable {
-            ToolbarItem(id: "paragraph-styles", placement: .principal) {
+            ToolbarItem {
                 paraStyles
             }
         }
-        ToolbarItem(id: "zoom-scale", placement: .principal) {
-            TextZoomer(session: session)
+        RTFInlineTools(session: session)
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer()
         }
-        ToolbarItem(id: "inline-text-styles", placement: .principal) {
-            ControlGroup {
-                Toggle(isOn: inlineBinding(for: .strong)) {
-                    Label("Bold", systemImage: "bold")
-                }
-                .help("Bold (⌘B)")
-                Toggle(isOn: inlineBinding(for: .emphasis)) {
-                    Label("Italics", systemImage: "italic")
-                }
-                .help("Italic (⌘I)")
-                Toggle(isOn: inlineBinding(for: .strikethrough)) {
-                    Label("Strikethrough", systemImage: "strikethrough")
-                }
-                .help("Strikethrough")
-                Toggle(isOn: inlineBinding(for: .highlight)) {
-                    Label("Highlight", systemImage: "highlighter")
-                }
-                .help("Highlight")
-                Toggle(isOn: inlineBinding(for: .code)) {
-                    Label("Inline Code", systemImage: "chevron.left.forwardslash.chevron.right")
-                }
-                .help("Inline Code")
-            }
-            .controlGroupStyle(.navigation)
+        RTFAlignmentTools(session: session)
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer()
         }
-        ToolbarItem(id: "baseline-levels", placement: .principal) {
-            ControlGroup {
-                Toggle(isOn: inlineBinding(for: .subScript)) {
-                    Label("Subscript", systemImage: "textformat.subscript")
-                }
-                .help("Subscript")
-                Toggle(isOn: inlineBinding(for: .superScript)) {
-                    Label("Superscript", systemImage: "textformat.superscript")
-                }
-                .help("Superscript")
-            }
-            .controlGroupStyle(.navigation)
-        }
-        if !session.selectionInTable {
-            ToolbarItem(id: "paragraph-alignment", placement: .principal) {
-                    ControlGroup {
-                    Toggle(isOn: alignmentBinding(for: .left)) {
-                        Label("Align Left", systemImage: "text.alignleft")
-                    }
-                    Toggle(isOn: alignmentBinding(for: .center)) {
-                        Label("Align Center", systemImage: "text.aligncenter")
-                    }
-                    Toggle(isOn: alignmentBinding(for: .right)) {
-                        Label("Align Right", systemImage: "text.alignright")
-                    }
-                    Toggle(isOn: alignmentBinding(for: .justified)) {
-                        Label("Justify Text", systemImage: "text.justify")
-                    }
-                }
-                    .controlGroupStyle(.navigation)
-            }
-        } else {
-            if session.selectedColumnAlignment != nil {
-                ToolbarItem(id: "table-align", placement: .principal) {
-                    ControlGroup {
-                        alignmentToggle(.left, title: "Align Column Left", systemImage: "text.alignleft")
-                        alignmentToggle(.center, title: "Align Column Center", systemImage: "text.aligncenter")
-                        alignmentToggle(.right, title: "Align Column Right", systemImage: "text.alignright")
-                    }
-                    .controlGroupStyle(.navigation)
-                }
-            }
-            ToolbarItem(id: "table-edit-commands") {
+        RTFReviewTools(session: session)
+        RTFMenuItems(session: session, showsPathMaker: $showsPathMaker)
+    }
+}
+
+struct RTFMenuItems: ToolbarContent {
+    let session: EditorSession
+    @Binding var showsPathMaker: Bool
+
+    var body: some ToolbarContent {
+        if session.selectionInTable {
+            ToolbarItemGroup {
                 Menu {
                     Section("Add and Remove Rows") {
                         Button("Remove Selected Row") { session.editTable(.deleteRow) }
@@ -437,78 +308,109 @@ struct RTFToolbar: CustomizableToolbarContent {
                 } label: {
                     Label("Edit Table", systemImage: "tablecells.fill.badge.ellipsis")
                 }
+                .menuIndicator(.hidden)
             }
-        }
-        if !session.selectionInTable {
-            ToolbarItem(id: "table") {
-                Button { session.insertTable() } label: { Label("Insert Table", image: "table.fill.plus") }
-                    .disabled(!session.canInsertTable)
-                    .help("Insert Table")
-            }
-            ToolbarItem(id: "insert-figure") {
-                Button {
-                    session.promptInsertFigure()
-                } label: {
-                    Label("Insert Figure", systemImage: "photo.badge.plus")
-                }
-                .disabled(!session.canInsertTable)
-                .help("Insert Figure")
-            }
-            ToolbarItem(id: "make-path") {
-                Button {
-                    showsPathMaker = true
-                } label: {
-                    Label("Draw Path Figure", systemImage: "point.3.filled.connected.trianglepath.dotted")
-                }
-                .disabled(!session.canInsertTable)
-            }
-        }
-        ToolbarItem(id: "track-changes") {
-            ControlGroup {
-                Toggle(isOn: Bindable(session).isTrackingChanges) {
-                    Label(session.isTrackingChanges ? "Edit Mode" : "Review Mode", systemImage: session.isTrackingChanges ? "pencil.line" : "bubble.and.pencil.rtl")
-                }
-                .tint(session.isTrackingChanges ? .blue : .secondary)
-                .help("Track Changes")
-
+        } else {
+            ToolbarItemGroup {
                 Menu {
-                    Button("Accept Change at Cursor") {
-                        session.acceptCurrentChange()
+                    Button { session.insertTable() } label: { Label("Insert Table", image: "table.fill.plus") }
+                        .disabled(!session.canInsertTable)
+                        .help("Insert Table")
+                    Button {
+                        session.promptInsertFigure()
+                    } label: {
+                        Label("Insert Figure", systemImage: "photo.badge.plus")
                     }
-                    .disabled(!session.selectionInTrackedChange)
-                    Button("Reject Change at Cursor") {
-                        session.rejectCurrentChange()
+                    .disabled(!session.canInsertTable)
+                    .help("Insert Figure")
+                    Button {
+                        showsPathMaker = true
+                    } label: {
+                        Label("Draw Path Figure", systemImage: "point.3.filled.connected.trianglepath.dotted")
                     }
-                    .disabled(!session.selectionInTrackedChange)
-                    Divider()
-                    Button("Accept All Changes") {
-                        session.acceptAllChanges()
+                    .disabled(!session.canInsertTable)
+                    Button {
+                        session.promptInsertEquation()
+                    } label: {
+                        Label("Insert Equation", systemImage: "function")
                     }
-                    .disabled(!session.hasTrackedChanges)
-                    Button("Reject All Changes", role: .destructive) {
-                        session.rejectAllChanges()
-                    }
-                    .disabled(!session.hasTrackedChanges)
-                    Divider()
-                    Button("Accept All and Stop Tracking") {
-                        session.acceptAllChanges()
-                        session.isTrackingChanges = false
-                    }
-                    .disabled(!session.hasTrackedChanges)
-                    Button("Reject All and Stop Tracking", role: .destructive) {
-                        session.rejectAllChanges()
-                        session.isTrackingChanges = false
-                    }
-                    .disabled(!session.hasTrackedChanges)
+                    .disabled(!session.canInsertTable)
                 } label: {
-                    Label("Review Changes", systemImage: "checkmark.circle")
+                    Label("Insert Items", systemImage: "plus")
                 }
-                .help("Accept or reject tracked edits")
+                .menuIndicator(.hidden)
             }
-            .controlGroupStyle(.navigation)
+        }
+    }
+}
+
+struct RTFReviewTools: ToolbarContent {
+    let session: EditorSession
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup {
+            Toggle(isOn: Bindable(session).isTrackingChanges) {
+                Label(session.isTrackingChanges ? String(localized: "Edit Mode") : String(localized: "Review Mode"), systemImage: session.isTrackingChanges ? "pencil.line" : "bubble.and.pencil.rtl")
+            }
+            .help("Track Changes")
+            Menu {
+                Button("Accept Change at Cursor", systemImage: "plus.viewfinder") {
+                    session.acceptCurrentChange()
+                }
+                .disabled(!session.selectionInTrackedChange)
+                Button("Accept All Changes", systemImage: "plus.circle") {
+                    session.acceptAllChanges()
+                }
+                .disabled(!session.hasTrackedChanges)
+                Button("Accept All and Stop Tracking", systemImage: "plus.circle.fill") {
+                    session.acceptAllChanges()
+                    session.isTrackingChanges = false
+                }
+                .disabled(!session.hasTrackedChanges)
+                Divider()
+                Button("Reject Change at Cursor", systemImage: "xmark.viewfinder") {
+                    session.rejectCurrentChange()
+                }
+                .disabled(!session.selectionInTrackedChange)
+                Button("Reject All Changes", systemImage: "xmark.circle", role: .destructive) {
+                    session.rejectAllChanges()
+                }
+                .disabled(!session.hasTrackedChanges)
+                Button("Reject All and Stop Tracking", systemImage: "xmark.circle.fill", role: .destructive) {
+                    session.rejectAllChanges()
+                    session.isTrackingChanges = false
+                }
+                .disabled(!session.hasTrackedChanges)
+            } label: {
+                Label("Review Changes", systemImage: "questionmark.bubble")
+            }
+            .menuIndicator(.hidden)
+            .help("Accept or reject tracked edits")
+        }
+    }
+}
+
+struct RTFAlignmentTools: ToolbarContent {
+    let session: EditorSession
+
+    private var alignmentImage: String {
+        switch session.paragraphAlignment {
+            case .left: "text.alignleft"
+            case .right: "text.alignright"
+            case .center: "text.aligncenter"
+            case .justified: "text.justify"
+            default: "text.alignleft"
         }
     }
 
+    private func alignmentBinding(for alignment: NSTextAlignment) -> Binding<Bool> {
+        Binding(
+            get: { session.paragraphAlignment == alignment },
+            set: { isOn in
+                if isOn { session.alignParagraph(alignment) }
+            }
+        )
+    }
 
     /// One of the column alignment toggles; on when the caret's column already uses `alignment`.
     private func alignmentToggle(_ alignment: MarkdownRichText.TableAlignment,
@@ -521,6 +423,100 @@ struct RTFToolbar: CustomizableToolbarContent {
             Label(title, systemImage: systemImage)
         }
         .help(title)
+    }
+
+    var body: some ToolbarContent {
+        if !session.selectionInTable {
+            ToolbarItemGroup {
+                Toggle(isOn: alignmentBinding(for: .left)) {
+                    Label("Align Left", systemImage: "text.alignleft")
+                }
+                Toggle(isOn: alignmentBinding(for: .center)) {
+                    Label("Align Center", systemImage: "text.aligncenter")
+                }
+                Toggle(isOn: alignmentBinding(for: .right)) {
+                    Label("Align Right", systemImage: "text.alignright")
+                }
+                Toggle(isOn: alignmentBinding(for: .justified)) {
+                    Label("Justify Text", systemImage: "text.justify")
+                }
+            }
+        } else {
+            if session.selectedColumnAlignment != nil {
+                ToolbarItemGroup {
+                    alignmentToggle(.left, title: "Align Column Left", systemImage: "text.alignleft")
+                    alignmentToggle(.center, title: "Align Column Center", systemImage: "text.aligncenter")
+                    alignmentToggle(.right, title: "Align Column Right", systemImage: "text.alignright")
+                }
+            }
+        }
+    }
+}
+
+struct RTFInlineTools: ToolbarContent {
+    let session: EditorSession
+    private let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen, medium: .editor)
+
+    private func inlineBinding(for inline: MarkdownInlineStyle) -> Binding<Bool> {
+        Binding(
+            get: { session.selectedInlineStyle.contains(inline) },
+            set: { session.setInlineStyle(inline, enabled: $0) }
+        )
+    }
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup {
+            Toggle(isOn: inlineBinding(for: .strong)) {
+                Label("Bold", systemImage: "bold")
+            }
+            .help("Bold (⌘B)")
+            Toggle(isOn: inlineBinding(for: .emphasis)) {
+                Label("Italics", systemImage: "italic")
+            }
+            .help("Italic (⌘I)")
+            Toggle(isOn: inlineBinding(for: .strikethrough)) {
+                Label("Strikethrough", systemImage: "strikethrough")
+            }
+            .help("Strikethrough")
+            Toggle(isOn: inlineBinding(for: .highlight)) {
+                Label("Highlight", systemImage: "highlighter")
+            }
+            .help("Highlight")
+            Toggle(isOn: inlineBinding(for: .code)) {
+                Label("Inline Code", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            .help("Inline Code")
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer()
+        }
+        ToolbarItemGroup {
+            Toggle(isOn: inlineBinding(for: .subScript)) {
+                Label("Subscript", systemImage: "textformat.subscript")
+            }
+            .help("Subscript")
+            Toggle(isOn: inlineBinding(for: .superScript)) {
+                Label("Superscript", systemImage: "textformat.superscript")
+            }
+            .help("Superscript")
+            Button {
+                session.isSymbolPopoverPresented.toggle()
+            } label: {
+                Label("Symbols", systemImage: "globe")
+            }
+            .help("Insert Symbol (⌥⌘S)")
+            .popover(
+                isPresented: Binding(
+                    get: { session.isSymbolPopoverPresented },
+                    set: { session.isSymbolPopoverPresented = $0 }
+                ),
+                arrowEdge: .bottom
+            ) {
+                SymbolGridPopover { symbol in
+                    session.insertSymbol(symbol)
+                }
+            }
+        }
     }
 }
 
@@ -637,8 +633,6 @@ struct GlassFullLabelButtonStyle: ButtonStyle {
     }
 }
 
-
-
 struct GlassButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
@@ -722,3 +716,5 @@ struct DynamicLiquidGlassStrip<Content: View>: View {
         .transaction { $0.animation = nil }
     }
 }
+
+

@@ -279,7 +279,7 @@ extension MarkdownRichTextView {
                 .draw(in: marker.rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             if marker.ids.count > 1 {
                 let count = NSAttributedString(string: "\(marker.ids.count)", attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: color])
+                    .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: color])
                 count.draw(at: NSPoint(x: marker.rect.maxX + 1, y: marker.rect.minY - 2))
             }
         }

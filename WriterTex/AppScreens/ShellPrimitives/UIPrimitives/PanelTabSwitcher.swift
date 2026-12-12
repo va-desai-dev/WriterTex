@@ -10,15 +10,15 @@
 
 import SwiftUI
 
-struct PanelTabSwitcher<Tab: Hashable & Identifiable, TabLabel: View>: View {
+struct PanelTabSwitcher<Tab: Hashable & Identifiable, TabLabel: View>: ToolbarContent {
     let panelName: String
     @Binding var isShown: Bool
     @Binding var selection: Tab
     let tabs: [Tab]
     @ViewBuilder let tabLabel: (Tab) -> TabLabel
 
-    var body: some View {
-        ControlGroup {
+    var body: some ToolbarContent {
+        ToolbarItemGroup {
             ForEach(tabs) { tab in
                 Toggle(isOn: Binding(
                     get: { isShown && selection == tab },
@@ -30,10 +30,10 @@ struct PanelTabSwitcher<Tab: Hashable & Identifiable, TabLabel: View>: View {
                     tabLabel(tab)
                 }
             }
+            .foregroundStyle(AppTheme.shared.foreground)
+            .toggleStyle(.button)
+            .labelsHidden()
+            .accessibilityLabel(panelName)
         }
-        .controlGroupStyle(.navigation)
-        .toggleStyle(.button)
-        .labelsHidden()
-        .accessibilityLabel(panelName)
     }
 }

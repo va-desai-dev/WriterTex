@@ -133,7 +133,7 @@ private struct FastNSTableRepresentable: NSViewRepresentable {
         var cachedRowCount: Int
         var visibleColumnIndices: [Int]
 
-        private let monoFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        private let monoFont = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .regular)
 
         init(columns: [String], rows: [[String]], visibleColumnIndices: [Int]) {
             self.columns = columns

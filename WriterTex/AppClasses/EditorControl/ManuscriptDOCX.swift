@@ -97,7 +97,7 @@ import AppKit
                 + (hasFooter ? "<w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/>" : "")
             zip.add("word/document.xml", Self.xml("""
                 <w:document \(Self.namespaces)><w:body>\(body)<w:sectPr>\(sections)\
-                <w:pgSz w:w="\(Int(paper.width * 20))" w:h="\(Int(paper.height * 20))"/>\
+                <w:pgSz w:w="\(settings.pageSize.twipsWidth)" w:h="\(settings.pageSize.twipsHeight)"/>\
                 <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>\
                 </w:sectPr></w:body></w:document>
                 """))
@@ -111,8 +111,9 @@ import AppKit
         }
 
         static let namespaces = #"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#
-            + #"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#
-            + #"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#
+        + #"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#
+        + #"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#
+        + #"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#
 
         static func xml(_ body: String) -> Data {
             Data(("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" + body).utf8)
@@ -204,6 +205,7 @@ import AppKit
             else if !inCell, block == nil, paragraphStyle.textLists.isEmpty,
                     range.length == 0 || text.attribute(.manuscriptReference, at: range.location, effectiveRange: nil) == nil {
                 style = #"<w:pStyle w:val="BodyText"/>"#
+                if paragraphStyle.headIndent > 0 { indent = "<w:ind w:left=\"\(Int(paragraphStyle.headIndent * 20))\"/>" }
             }
             else if range.length > 0, text.attribute(.manuscriptReference, at: range.location, effectiveRange: nil) != nil {
                 // A reference: hanging indent, or a number set apart at a tab.
@@ -297,6 +299,13 @@ import AppKit
                     output += revision("del", stamp)
                     close = "</w:del>" + close
                 }
+                if let equation = attributes[.attachment] as? EquationAttachment {
+                    // LaTeX that doesn't parse can't be typeset either; its source keeps it in the document.
+                    output += (convertLaTeXToOMML(equation.latex)
+                        ?? "<w:r>" + Self.textElements(equation.latex, deleted: deleted != nil) + "</w:r>") + close
+                    return
+                }
+
                 if let attachment = attributes[.attachment] as? NSTextAttachment {
                     output += picture(attachment, span: attributes[.markdownSpan] as? String) + close
                     return
@@ -307,12 +316,19 @@ import AppKit
                 else if link != nil { properties += #"<w:rStyle w:val="Hyperlink"/>"# }
                 // The author's family, where the export keeps it; the styles carry the rest.
                 let inCodeBlock = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last is MarkdownCodeBlock
-                if !inline.contains(.code), !inCodeBlock, settings.style.keepsEditorFonts, let family = attributes[.manuscriptFont] as? String {
+                let isCode = inline.contains(.code) || inCodeBlock
+                if !isCode, settings.style.keepsEditorFonts, let family = attributes[.manuscriptFont] as? String {
+                    let name = Self.escape(family)
+                    properties += "<w:rFonts w:ascii=\"\(name)\" w:hAnsi=\"\(name)\" w:cs=\"\(name)\" w:eastAsia=\"\(name)\"/>"
+                }
+                if isCode, settings.style.keepsEditorMonoFonts, let family = attributes[.manuscriptMonoFont] as? String {
                     let name = Self.escape(family)
                     properties += "<w:rFonts w:ascii=\"\(name)\" w:hAnsi=\"\(name)\" w:cs=\"\(name)\" w:eastAsia=\"\(name)\"/>"
                 }
                 let format = CSLFormat(rawValue: attributes[.manuscriptFormat] as? UInt8 ?? 0)
-                if settings.style.keepsEditorFonts, let size = attributes[.manuscriptFontSize] as? CGFloat,
+                // Code keeps its size under the code-font switch, as it keeps its family.
+                if isCode ? settings.style.keepsEditorMonoFonts : settings.style.keepsEditorFonts,
+                   let size = attributes[.manuscriptFontSize] as? CGFloat,
                    size.isFinite, MarkdownStyleSheet.fontSizeRange.contains(size) {
                     let halfPoints = Int((size * 2).rounded())
                     properties += "<w:sz w:val=\"\(halfPoints)\"/><w:szCs w:val=\"\(halfPoints)\"/>"
@@ -504,7 +520,8 @@ import AppKit
                 }
                 return "<w:jc w:val=\"\(value)\"/>"
             }
-            let code = #"<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>"#
+            let mono = Self.escape(manuscript.monoFontFamily ?? "Courier New")
+            let code = "<w:rFonts w:ascii=\"\(mono)\" w:hAnsi=\"\(mono)\" w:cs=\"\(mono)\" w:eastAsia=\"\(mono)\"/>"
             let codeSize = Int(((manuscript.body.size - 1) * 2).rounded())
             var output = "<w:styles \(Self.namespaces)>"
                 + "<w:docDefaults><w:rPrDefault>\(runProperties(manuscript.body, fonts: fonts))</w:rPrDefault>"
@@ -550,7 +567,8 @@ import AppKit
                     // Depths the document never reaches take the deepest kind it does, counting from 1.
                     let level = levels[depth] ?? (levels.filter { $0.key < depth }.max { $0.key < $1.key }?.value.kind ?? .bulleted, 1)
                     let format: (String, String) = switch level.kind {
-                    case .numbered: ("decimal", "%\(depth + 1).")
+                    // Matches the editor's 1. → a. → i. cycle.
+                    case .numbered: (["decimal", "lowerLetter", "lowerRoman"][depth % 3], "%\(depth + 1).")
                     case .dashed: ("bullet", "–")
                     case .bulleted: ("bullet", depth == 0 ? "•" : "◦")
                     }

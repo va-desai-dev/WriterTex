@@ -1,5 +1,24 @@
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
+
+enum ExportFormSteps: String, CaseIterable, Sendable, Identifiable {
+    var id: String { self.rawValue }
+    case style = "Formatting & Citations"
+    case text = "Text Formatting"
+    case para = "Paragraph & Typesetting"
+    case page = "Document Export"
+
+    /// The raw value is an identifier; this is what the pane bar shows.
+    var title: LocalizedStringResource {
+        switch self {
+        case .style: "Formatting & Citations"
+        case .text: "Text Formatting"
+        case .para: "Paragraph & Typesetting"
+        case .page: "Document Export"
+        }
+    }
+}
 
 /// Asks how the manuscript should look, then exports the open WriterTex document
 /// as a PDF or Word file. The look lives only here, never in the editor.
@@ -26,7 +45,17 @@ struct ManuscriptExportSheet: View {
 
     @State private var isFormatSec = false
 
-    private static let families = NSFontManager.shared.availableFontFamilies
+    @State private var step: ExportFormSteps = .style
+
+    private var isFirstStep: Bool {
+        step == ExportFormSteps.allCases.first
+    }
+
+    private var isLastStep: Bool {
+        step == ExportFormSteps.allCases.last
+    }
+
+
 
     // Keep the callback's Sendable qualification at the initializer boundary.
     init(model: FileBrowserModel, bibliography: BibLibrary?,
@@ -45,247 +74,317 @@ struct ManuscriptExportSheet: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                HStack {
-                    Text("Style Manual")
-                        .font(.system(size: 14))
-                    Spacer()
-                    Menu {
-                        ForEach(ManuscriptManual.allCases) { manual in
-                            Button(manual.title) { apply(manual) }
-                        }
-                    } label: {
-                        HStack {
-                            Text(ManuscriptManual.matching(settings)?.title ?? String(localized: "Custom", comment: "No publication manual matches the current settings."))
-                                .font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8))
-                                .foregroundStyle(Color.secondary)
-                        }
-                        .padding(.horizontal)
-                        .frame(width: 240, alignment: .leading)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.glassTitleButton)
-                    .disabled(isBusy)
-                }
-            } header: {
-                Text("Publication Manual")
-                    .font(.headline)
-                    .bold()
-            } footer: {
-                Text("Sets type, heading levels, indents, page numbers and citation style to the manual’s rules; everything below can still be adjusted.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                HStack {
-                    Text("Font")
-                        .font(.system(size: 14))
-                    Spacer()
-                    Menu {
-                        Picker("Font", selection: $settings.style.fontFamily) {
-                            Text("System").tag(String?.none)
-                            Divider()
-                            ForEach(Self.families, id: \.self) { Text($0).tag(String?.some($0)) }
-                        }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                    } label: {
-                        HStack {
-                            Text(settings.style.fontFamily ?? String(localized: "System", comment: "The system font."))
-                                .font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8))
-                                .foregroundStyle(Color.secondary)
-                        }
-                        .padding(.horizontal)
-                        .frame(width: 200, alignment: .leading)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.glassTitleButton)
-                }
-                // Off in every manual, so choosing one sets the type it requires.
-                HStack {
-                    Text("Keep Editor Fonts")
-                        .font(.system(size: 14))
-                    Spacer()
-                    Toggle("Keep Editor Fonts", isOn: $settings.style.keepsEditorFonts)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                .help("Text you set in a font while writing keeps it; the rest uses the font above.")
-                HStack {
-                    Text("Keep Editor Paragraph Styles")
-                        .font(.system(size: 14))
-                    Toggle("Keep Editor Paragraph Styles", isOn: $settings.style.keepsEditorParagraphStyles)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                .help("Keep paragraph alignment chosen while writing. Applying a publication manual resets this override.")
-                linespacingPicker
-                ForEach(0...6, id: \.self) { level in
-                    LevelRow(title: level == 0 ? "P" : "H\(level)", level: binding(for: level))
-                }
-            } header: {
-                Text("Text Formatting")
-                    .font(.headline)
-                    .bold()
-            }
-            Section {
-                // List IDs are shared across sections, so these can't reuse the Levels rows' 0...6.
-                ForEach((0...6).map { (id: "spacing-\($0)", level: $0) }, id: \.id) { row in
-                    SpacingRow(title: row.level == 0 ? "P" : "H\(row.level)", level: binding(for: row.level))
-                }
-                HStack(spacing: 4) {
-                    Text("First-Line Indent")
-                    Spacer(minLength: 0)
-                    PointsField(title: "First-Line Indent", value: $settings.style.firstLineIndent)
-                }
-                HStack(spacing: 4) {
-                    Text("Reference Hanging Indent")
-                    Spacer(minLength: 0)
-                    PointsField(title: "Reference Hanging Indent", value: $settings.style.referencesHanging)
-                }
-            } header: {
-                Text("Spacing")
-                    .font(.headline)
-                    .bold()
-            } footer: {
-                Text("Points of space before and after each paragraph, on top of line spacing. Indents are in points too: 36 is half an inch. The hanging indent applies when the citation style hangs its references.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                HStack {
-                    Text("Citation Format").font(.system(size: 14))
-                    Spacer()
-                    Menu{
-                        Picker("Citation Format",selection: $settings.citationStyle) {
-                            ForEach(styles.styles){style in Text(style.title).tag(style.id)}}.pickerStyle(.inline).labelsHidden()}
-                        label:{
-                        HStack{
-                            Text(styles.styles.first { $0.id == settings.citationStyle }?.title ?? String(localized: "Import or Download CSL Style", comment: "Citation format menu label when no style is chosen."));Spacer();Image(
-                                systemName: "chevron.down"
-                            )
-                            .font(.system(size: 8))
-                            .foregroundStyle(Color.secondary)
-                        }
-                        .padding(.horizontal)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.glassTitleButton)
-                    Button{showsStyles = true}label:{HStack{Text("Get Styles…")}.padding(.horizontal)}.buttonStyle(.glassTitleButton)
-                }
-                HStack {
-                    Text("Reference List Header:")
-                    TextField("Reference List", text: $settings.referencesTitle, prompt: Text("References"))
-                        .textFieldStyle(.roundedBorder)
-                        .focusEffectDisabled()
-                }
-            } header: {
-                Text("Citation Styles")
-                    .font(.headline)
-                    .bold()
-            } footer: {
-                Group {
-                    if let bibliographyName = bibliography?.fileURL?.lastPathComponent {
-                        Text("[@key] citations are formatted from \(bibliographyName), with the reference list at the end or under an empty References heading.")
-                    } else {
-                        Text("Choose the project’s .bib to format [@key] citations; until then they export as typed.")
-                    }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                FurnitureRow(furniture: $settings.header)
-            } header: {
-                Text("Header")
-                    .font(.headline)
-                    .bold()
-            }
-            Section {
-                FurnitureRow(furniture: $settings.footer)
-            } header: {
-                Text("Footer")
-                    .font(.headline)
-                    .bold()
-            } footer: {
-                Text("{page}, {pages} and {title} fill in on every page.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                }
-            }
-            if !missing.isEmpty {
-                Section {
-                    Label(String(localized: "Not in the .bib: \(missing.joined(separator: ", "))"), systemImage: "questionmark.circle.fill")
-                        .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
-                }
-            }
-
-            if let exported {
-                Section {
-                    HStack {
-                        Label(exported.lastPathComponent, systemImage: "checkmark.circle.fill")
-                            .textSelection(.enabled)
-                        Spacer()
-                        if exported.isFileURL {
-                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([exported]) }
-                        }
-                    }
-                }
+        Form {
+            switch step {
+                case .style: StyleStep
+                case .text: TextFormatStep
+                case .para: TypeSettingStep
+                case .page: PaginatedExportStep
             }
         }
-        .listStyle(.plain)
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .paneBar(.top) {
-            PaneBar {
+        .safeAreaBarOrInset(edge: .top) {
+            PaneBar(showsDivider: false) {
                 Text("Setup & Export Manuscript").font(.headline)
                 Spacer()
                 Button(role: .cancel) { dismiss() }label:{Label(exported == nil ? String(localized: "Cancel") : String(localized: "Done"), systemImage: "xmark")}
                     .buttonStyle(.glassButton)
+            } accessory: {
+                PaneBar(showsDivider: true) {
+                    Text(step.title)
+                        .fontWeight(.semibold)
+                    Spacer()
+                }
             }
         }
-        .paneBar(.bottom) {
+        .hardScrollEdge(for: .bottom)
+        .safeAreaBarOrInset(edge: .bottom) {
             PaneBar(edge: .bottom) {
+                regressButton
+                Spacer(minLength: 70)
+                Button{ settings = ManuscriptExportSettings() }label:{HStack{Text("Defaults")}.padding(.horizontal)}
+                    .buttonStyle(.glassTitleButton)
+                advanceButton
+                if isBusy { ProgressView().controlSize(.small) }
+            }
+        }
+        .foregroundStyle(Color.foreground)
+        .onAppear {
+            // A removed style falls back to APA.
+            if !styles.contains(settings.citationStyle) { settings.citationStyle = "apa" }
+        }
+        .presentationSizing(.page)
+        .frame(minHeight: 720)
+    }
+
+    @ViewBuilder
+    private var PaginatedExportStep: some View {
+        Section {
+            PageSizePicker(selection: $settings.pageSize)
+        } header: {
+            Text("Page Size")
+                .font(.headline)
+                .bold()
+        }
+        Section {
+            HStack {
+                Text("Export As")
+                    .font(.headline)
+                    .bold()
+                Spacer(minLength: 70)
                 FillingTabStrip(
-                    accessibilityLabel: "Exported file format",
+                    accessibilityLabel: String(localized: "Exported file format"),
                     tabs: ManuscriptFormat.allCases,
                     selection: $format) {
                         $0.title
                     } content: {
                         .title($0.title)
                     }
-                Spacer(minLength: 70)
-                Button{ settings = ManuscriptExportSettings() }label:{HStack{Text("Defaults")}.padding(.horizontal)}
-                    .buttonStyle(.glassTitleButton)
-                Button(action: export) { HStack(alignment: .center){Label("Export", systemImage: "square.and.arrow.up") }.padding(.horizontal)}
-                    .buttonStyle(.glassTitleButton)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isBusy)
-                if isBusy { ProgressView().controlSize(.small) }
             }
         }
-        .foregroundStyle(Color.foreground)
-        .sheet(isPresented: $showsStyles) {
-            CitationStyleBrowser(library: styles, selection: $settings.citationStyle)
-                .background(AppTheme.shared.windowBackground)
-                .foregroundStyle(Color.foreground)
-                .frame(width: 560, height: 620)
+        if let error {
+            Section {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
         }
-        .onAppear {
-            // A removed style falls back to APA.
-            if !styles.contains(settings.citationStyle) { settings.citationStyle = "apa" }
+        if !missing.isEmpty {
+            Section {
+                Label(String(localized: "Not in the .bib: \(missing.joined(separator: ", "))"), systemImage: "questionmark.circle.fill")
+                    .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+            }
         }
-        .presentationSizing(.form)
-        .frame(minHeight: 720)
+        if let exported {
+            Section {
+                HStack {
+                    Label(exported.lastPathComponent, systemImage: "checkmark.circle.fill")
+                        .textSelection(.enabled)
+                    Spacer()
+                    if exported.isFileURL {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([exported]) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var TypeSettingStep: some View {
+        Section {
+            // List IDs are shared across sections, so these can't reuse the Levels rows' 0...6.
+            ForEach((0...6).map { (id: "spacing-\($0)", level: $0) }, id: \.id) { row in
+                SpacingRow(title: row.level == 0 ? "P" : "H\(row.level)", level: binding(for: row.level))
+            }
+            HStack(spacing: 4) {
+                Text("First-Line Indent")
+                Spacer(minLength: 0)
+                PointsField(title: "First-Line Indent", value: $settings.style.firstLineIndent)
+            }
+            HStack(spacing: 4) {
+                Text("Reference Hanging Indent")
+                Spacer(minLength: 0)
+                PointsField(title: "Reference Hanging Indent", value: $settings.style.referencesHanging)
+            }
+        } header: {
+            Text("Spacing")
+                .font(.headline)
+                .bold()
+        } footer: {
+            Text("Points of space before and after each paragraph, on top of line spacing. Indents are in points too: 36 is half an inch. The hanging indent applies when the citation style hangs its references.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            FurnitureRow(furniture: $settings.header)
+        } header: {
+            Text("Header")
+                .font(.headline)
+                .bold()
+        }
+        Section {
+            FurnitureRow(furniture: $settings.footer)
+        } header: {
+            Text("Footer")
+                .font(.headline)
+                .bold()
+        } footer: {
+            Text("{page}, {pages} and {title} fill in on every page.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            HStack {
+                Text("Reference List Header:")
+                TextField("Reference List", text: $settings.referencesTitle, prompt: Text("References"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .focusEffectDisabled()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var regressButton: some View {
+        if !isFirstStep {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    let all = ExportFormSteps.allCases
+                    if let currentIndex = all.firstIndex(of: step) {
+                        step = all[all.index(before: currentIndex)]
+                    }
+                }
+            } label: {
+                HStack(alignment: .center) {
+                    Label("Back", systemImage: "chevron.backward")
+                }
+                .padding(.horizontal)
+            }
+            .buttonStyle(.glassTitleButton)
+            .keyboardShortcut(.defaultAction)
+            .disabled(isBusy)
+        }
+    }
+
+    @ViewBuilder
+    private var advanceButton: some View {
+        Button {
+            let all = ExportFormSteps.allCases
+            if let currentIndex = all.firstIndex(of: step) {
+                let nextIndex = all.index(after: currentIndex)
+                if nextIndex < all.endIndex {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        step = all[nextIndex]
+                    }
+                } else {
+                    export()
+                }
+            }
+        } label: {
+            HStack(alignment: .center) {
+                if isLastStep {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                } else {
+                    Label("Next", systemImage: "chevron.forward")
+                }
+            }
+            .padding(.horizontal)
+        }
+        .buttonStyle(.glassTitleButton)
+        .keyboardShortcut(.defaultAction)
+        .disabled(isBusy)
+    }
+
+    @ViewBuilder
+    private var TextFormatStep: some View {
+        Section {
+            HStack {
+                Text("Text Font")
+                    .font(.system(size: 14))
+                Spacer(minLength: 12)
+                AppKitFontMenuButton(
+                    selectedFamily: settings.style.fontFamily,
+                    styleDefaultFamily: nil
+                ) { newFamily in
+                    if let newFamily {
+                        settings.style.fontFamily = newFamily
+                    }
+                }
+            }
+            // Off in every manual, so choosing one sets the type it requires.
+            HStack {
+                Text("Keep Editor Fonts")
+                    .font(.system(size: 14))
+                Spacer()
+                Toggle("Keep Editor Fonts", isOn: $settings.style.keepsEditorFonts)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .help("Text you set in a font while writing keeps it; the rest uses the font above.")
+            HStack {
+                Text("Code Font")
+                    .font(.system(size: 14))
+                Spacer(minLength: 12)
+                AppKitFontMenuButton(
+                    selectedFamily: settings.style.monoFontFamily,
+                    styleDefaultFamily: nil,
+                    monoOnly: true
+                ) { newFamily in
+                    if let newFamily {
+                        settings.style.monoFontFamily = newFamily
+                    }
+                }
+            }
+            HStack {
+                Text("Keep Editor Code Font")
+                    .font(.system(size: 14))
+                Spacer()
+                Toggle("Keep Editor Code Font", isOn: $settings.style.keepsEditorMonoFonts)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .help("Text you set for your code styles while writing will be retained if toggled on.")
+            HStack {
+                Text("Keep Editor Paragraph Styles")
+                    .font(.system(size: 14))
+                Toggle("Keep Editor Paragraph Styles", isOn: $settings.style.keepsEditorParagraphStyles)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .help("Keep paragraph alignment chosen while writing. Applying a publication manual resets this override.")
+            linespacingPicker
+            ForEach(0...6, id: \.self) { level in
+                LevelRow(title: level == 0 ? "P" : "H\(level)", level: binding(for: level))
+            }
+        } header: {
+            Text("Text Formatting")
+                .font(.headline)
+                .bold()
+        }
+    }
+
+    @ViewBuilder
+    private var StyleStep: some View {
+        Section {
+            HStack {
+                Text("Style Manual")
+                    .font(.system(size: 14))
+                Spacer()
+                Menu {
+                    ForEach(ManuscriptManual.allCases) { manual in
+                        Button(manual.title) { apply(manual) }
+                    }
+                } label: {
+                    HStack {
+                        Text(ManuscriptManual.matching(settings)?.title ?? String(localized: "Custom", comment: "No publication manual matches the current settings."))
+                            .font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8))
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .padding(.horizontal)
+                    .frame(width: 240, alignment: .leading)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.glassTitleButton)
+                .disabled(isBusy)
+            }
+        } header: {
+            Text("Publication Manual")
+                .font(.headline)
+                .bold()
+        } footer: {
+            Text("Sets type, heading levels, indents, page numbers and citation style to the manual’s rules; everything below can still be adjusted.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        CitationStyleBrowser(
+            library: styles,
+            selection: $settings.citationStyle,
+            type: .inline, bib: bibliography,
+            shownLimit: 200
+        )
     }
 
     private func binding(for level: Int) -> Binding<ManuscriptStyle.Level> {
@@ -312,7 +411,7 @@ struct ManuscriptExportSheet: View {
                 var layout = manual.settings
                 layout.citationStyle = settings.citationStyle
                 settings = layout
-                self.error = "The \(manual.title) citation style couldn’t be downloaded: \(error.localizedDescription)"
+                self.error = String(localized: "The \(manual.title) citation style couldn’t be downloaded: \(error.localizedDescription)")
             }
             isBusy = false
         }
@@ -347,29 +446,121 @@ struct ManuscriptExportSheet: View {
 
     private func export() {
         settings.save()
-        isBusy = true
         error = nil
         exported = nil
         missing = []
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [
+            format == .pdf ? .pdf : UTType(filenameExtension: "docx") ?? .data
+        ]
+        panel.nameFieldStringValue = model.selectedFile?.deletingPathExtension().lastPathComponent ?? String(localized: "Untitled WriterTex Manuscript")
+        panel.canCreateDirectories = true
+
         Task {
+            let response = await panel.begin()
+            guard response == .OK, let destinationURL = panel.url else { return }
+
+            isBusy = true
+            defer { isBusy = false }
+
             do {
                 var citations: ManuscriptCitationSource?
                 if let bibliography, !bibliography.entries.isEmpty {
-                    citations = ManuscriptCitationSource(style: try styles.style(settings.citationStyle),
-                                                         items: bibliography.entries.map(\.citation),
-                                                         referencesTitle: settings.referencesTitle.isEmpty ? String(localized: "References") : settings.referencesTitle)
+                    citations = ManuscriptCitationSource(
+                        style: try styles.style(settings.citationStyle),
+                        items: bibliography.entries.map(\.citation),
+                        referencesTitle: settings.referencesTitle.isEmpty ? String(localized: "References") : settings.referencesTitle
+                    )
                 }
-                let result = try await model.exportManuscript(settings, as: format, into: try await outputDirectory?(), citations: citations)
+                let result = try await model.exportManuscript(settings, as: format, to: destinationURL, citations: citations)
                 exported = result.url
                 missing = result.missing
             } catch is CancellationError {
             } catch {
                 self.error = error.localizedDescription
             }
-            isBusy = false
         }
     }
 }
+
+struct PageSizePicker: View {
+    @Binding var selection: ManuscriptPageSize
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(ManuscriptPageSize.allCases, id: \.self) { size in
+                let isSelected = selection == size
+                Button {
+                    selection = size
+                } label: {
+                    VStack(spacing: 6) {
+                        // Proportional paper preview
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color(nsColor: .textBackgroundColor))
+                                .aspectRatio(size.aspectRatio, contentMode: .fit)
+                                .frame(height: 42)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .strokeBorder(
+                                            isSelected ? AppTheme.shared.accent : AppTheme.shared.secondary.opacity(0.35),
+                                            lineWidth: isSelected ? 1.5 : 1
+                                        )
+                                )
+                                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                        }
+                        .frame(height: 46)
+
+                        VStack(spacing: 1) {
+                            Text(size.title)
+                                .font(.caption.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(
+                                    isSelected ? AppTheme.shared.foreground : AppTheme.shared.secondary
+                                )
+                            Text(size.dimensionsLabel)
+                                .font(.system(size: 9))
+                                .foregroundStyle(AppTheme.shared.secondary.mix(with: AppTheme.shared.card, by: 0.3))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(isSelected ? AppTheme.shared.accent.opacity(0.12) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(
+                                isSelected ? AppTheme.shared.accent : AppTheme.shared.secondary.opacity(0.2),
+                                lineWidth: 1
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+
+extension ManuscriptPageSize {
+    var dimensionsLabel: String {
+        switch self {
+        case .letter: return "8.5 × 11 in"
+        case .legal: return "8.5 × 14 in"
+        case .a4: return "210 × 297 mm"
+        }
+    }
+
+    var aspectRatio: CGFloat {
+        sizeInPoints.width / sizeInPoints.height
+    }
+}
+
 
 private struct LevelRow: View {
     let title: String

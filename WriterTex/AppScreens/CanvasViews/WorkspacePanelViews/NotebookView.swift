@@ -53,7 +53,7 @@ struct NotebookTitle: View {
 
 /// Every operation, grouped by family. Picking one hands its kind to whoever
 /// presents the composer.
-struct NotebookAddStepMenu: CustomizableToolbarContent {
+struct NotebookAddStepMenu: ToolbarContent {
     let model: NotebookModel
     let onMutate: (DataMutation) -> Void
     let onPick: (AnalysisOperationKind) -> Void
@@ -110,8 +110,8 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
     }
 
 
-    var body: some CustomizableToolbarContent {
-        ToolbarItem(id: "nav-content", placement: .navigation) {
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
             Toggle(isOn: $showsNotebook) {
                 Label(showsNotebook ? String(localized: "Analyses") : String(localized: "Dataset"),
                       systemImage: showsNotebook ? "graph.2d" : "tablecells.fill.badge.ellipsis")
@@ -121,7 +121,7 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
             .help(showsNotebook ? String(localized: "Show the selected dataset") : String(localized: "Show the analysis steps"))
         }
 
-        ToolbarItem(id: "missing-data-field", placement: .principal) {
+        ToolbarItemGroup {
             Button {
                 showPopover.toggle()
             } label: {
@@ -143,8 +143,6 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
                 .padding()
             }
             .presentationCompactAdaptation(.popover,)
-        }
-        ToolbarItem(id: "transform-item", placement: .principal) {
             Menu {
                 ForEach(DataMutation.allCases) { mutation in
                     Button(mutation.displayName + "…") { onMutate(mutation) }
@@ -153,20 +151,14 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
                 Label("Compute", systemImage: "function")
             }
             .disabled(model.availableDatasets.isEmpty)
-        }
-        ToolbarItem(id: "descriptive-analyses", placement: .principal) {
             familyMenu(.describe)
-        }
-        ToolbarItem(id: "categorical-analysis", placement: .principal) {
             combineMenu(compMeans, title: "Compare", symbol: "chart.pie")
-        }
-        ToolbarItem(id: "linear-analyses", placement: .principal) {
             combineMenu(corrTests, title: "Correlate", symbol: "chart.dots.scatter")
         }
         if #available(macOS 26.0, *) {
             ToolbarSpacer(.flexible, placement: .principal)
         }
-        ToolbarItem(id: "run-item") {
+        ToolbarItemGroup {
             Button { Task { await model.runAll() } } label: {
                 Label("Run All", systemImage: "play.fill")
             }
@@ -174,8 +166,6 @@ struct NotebookAddStepMenu: CustomizableToolbarContent {
             .help(model.steps.isEmpty
                   ? String(localized: "Add a step to run")
                   : String(localized: "Run every step that hasn’t run yet"))
-        }
-        ToolbarItem(id: "import-item") {
             Button { isImporting = true } label: {
                 Label("Import CSV", image: "table.fill.plus")
             }
@@ -194,23 +184,20 @@ struct NotebookActions: View {
 
     var body: some View {
         // The shell hosts these controls in one stable export toolbar item.
-        ControlGroup {
-            Menu {
-                Button("Export to New Manuscript…") { exporter.exportManuscript() }
-                Button("Export as Markdown Report…") { exporter.exportReport() }
-            } label: {
-                Label("Export Results", systemImage: "square.and.arrow.up")
-            }
-            .disabled(model.results.isEmpty)
-            .help(model.results.isEmpty ? String(localized: "Run a step to have results to export") : String(localized: "Save these results as a manuscript or a Markdown report"))
-            Button {
-                exporter.exportRScript()
-            } label: {
-                Label("Export R Script", systemImage: "chevron.left.forwardslash.chevron.right")
-            }
-            .disabled(model.steps.isEmpty)
-            .help("Save the steps as an R script that reads this notebook’s datasets")
+        Menu {
+            Button("Export to New Manuscript…") { exporter.exportManuscript() }
+                .disabled(model.results.isEmpty)
+            Button("Export as Markdown Report…") { exporter.exportReport() }
+                .disabled(model.results.isEmpty)
+            Divider()
+            Button("Export R Script") { exporter.exportRScript() }
+                .disabled(model.steps.isEmpty)
+                .help("Save the steps as an R script that reads this notebook’s datasets")
+        } label: {
+            Label("Export Results", systemImage: "square.and.arrow.up")
         }
+        .menuIndicator(.hidden)
+        .help(model.results.isEmpty ? String(localized: "Run a step to have results to export") : String(localized: "Save these results as a manuscript or a Markdown report"))
     }
 }
 

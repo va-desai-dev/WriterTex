@@ -15,6 +15,17 @@ struct CrossrefSearchTab: View {
         List(model.results) { source in
             CrossrefResultRow(source: source, model: model, citationLibrary: citationLibrary)
         }
+        .overlay(alignment: .top) {
+            // Yield the top edge to the status message so the two don't stack.
+            if model.message == nil {
+                InlineTipBanner(tip: AppTip.researchAndEditor(.crossrefFilter))
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            InlineTipBanner(tip: AppTip.researchAndEditor(.crossref))
+                .frame(maxWidth: .infinity)
+        }
         .overlay(alignment: .top) { messageBanner }
         .tableStyle(.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -25,6 +36,7 @@ struct CrossrefSearchTab: View {
             PaneBar(showsDivider: false) {
                 Text("CrossRef Search")
                     .font(.headline)
+                    .foregroundStyle(AppTheme.shared.foreground)
                 Spacer()
                 Button("Sort & Filter", systemImage: "line.3.horizontal.decrease") { showFilterPopover = true }
                     .buttonStyle(.glassButton)
@@ -35,11 +47,13 @@ struct CrossrefSearchTab: View {
                             isTypesExpanded: $isTypesExpanded
                         )
                     }
+                    .foregroundStyle(AppTheme.shared.foreground)
                 Button("Sort", systemImage: "arrow.up.arrow.down") { showSortPopover = true }
                     .buttonStyle(.glassButton)
                     .popover(isPresented: $showSortPopover) {
                         CrossrefSortPopover(model: model)
                     }
+                    .foregroundStyle(AppTheme.shared.foreground)
             }
         }
         .safeAreaBarOrInset(edge: .bottom) { searchField }
@@ -90,7 +104,7 @@ struct CrossrefSearchTab: View {
                 .onSubmit { model.search() }
             Spacer()
             if !model.query.isEmpty || model.isSearching {
-                Button(model.isSearching ? "Cancel request" : "Clear", systemImage: "xmark.circle.fill", action: {
+                Button(model.isSearching ? String(localized: "Cancel request") : String(localized: "Clear"), systemImage: "xmark.circle.fill", action: {
                     if model.isSearching {
                         model.cancel()
                     } else {

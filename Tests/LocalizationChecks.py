@@ -1,6 +1,7 @@
 # Validate translation coverage and argument preservation, including plural substitutions.
-import json,pathlib,re,sys
+import json,pathlib,plistlib,re,subprocess,sys
 root=pathlib.Path(__file__).resolve().parents[1]
+languages = ['de', 'es', 'fr', 'ja', 'nl', 'sv', 'zh-Hans']
 token=re.compile(r'%(?:(\d+)\$)?(lld|ld|d|@|f)')
 def args(text):
  out={};i=0
@@ -14,7 +15,6 @@ def values(node):
 errors=[]
 for file in ['Localizable.xcstrings']:
  c=json.loads((root/file).read_text())
- languages = sorted({lang for entry in c['strings'].values() for lang in entry.get('localizations', {})} - {c['sourceLanguage']})
  for k,e in c['strings'].items():
   if not e.get('shouldTranslate',True):continue
   for lang in languages:
@@ -23,6 +23,18 @@ for file in ['Localizable.xcstrings']:
    expanded=list(values(loc))
    if not expanded or any(not value.strip() for value in expanded):
     errors.append((file,k,lang,"empty translation"))
+   def check_states(node):
+    if 'stringUnit' in node and node['stringUnit'].get('state') not in {'translated', 'machine_translated'}:
+     errors.append((file,k,lang,'unfinished translation'))
+    for value in node.values():
+     if isinstance(value,dict):check_states(value)
+   check_states(loc)
+   # Preserve links and embedded SF Symbols in translated help and onboarding text.
+   for value in expanded:
+    if re.findall(r'https?://[^\s)]+',value)!=re.findall(r'https?://[^\s)]+',k):
+     errors.append((file,k,lang,'link mismatch'))
+    symbols=lambda text: sorted(ch for ch in text if 0xF0000 <= ord(ch) <= 0x10FFFD)
+    if symbols(value)!=symbols(k):errors.append((file,k,lang,'symbol mismatch'))
    while any('%#@' in v for v in expanded):
     next_values=[]
     for value in expanded:
@@ -52,8 +64,17 @@ if len(sys.argv) > 1:
  extension = derived / 'Build/Products/Debug/WriterTex.app/Contents/PlugIns/WriterTexCiteTex.appex/Contents/Resources'
  for bundle in [resources, extension]:
   for lang in languages:
-   if not (bundle / (lang + '.lproj') / 'Localizable.strings').is_file():
+   strings = bundle / (lang + '.lproj') / 'Localizable.strings'
+   if not strings.is_file():
     errors.append((str(bundle), lang, 'missing bundled catalog'))
+    continue
+   compiled = plistlib.loads(subprocess.check_output(['plutil','-convert','binary1','-o','-',str(strings)]))
+   for key,entry in c['strings'].items():
+    if not entry.get('shouldTranslate',True):continue
+    loc = entry.get('localizations',{}).get(lang,{})
+    if 'stringUnit' in loc and not loc.get('substitutions'):
+     if compiled.get(key)!=loc['stringUnit']['value']:
+      errors.append((str(bundle),key,lang,'bundled translation differs from catalog'))
 print('Errors:',len(errors))
 for e in errors:print(e)
 raise SystemExit(bool(errors))

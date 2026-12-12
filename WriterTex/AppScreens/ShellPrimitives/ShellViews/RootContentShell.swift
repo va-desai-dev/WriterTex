@@ -9,7 +9,7 @@ import SwiftUI
 import AppKit
 
 /// Shared window chrome. Feature state belongs to the selected workspace view.
-struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: View, InspectorMenu: View, SidebarMenu: View, EditorToolbar: CustomizableToolbarContent>: View {
+struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: View, InspectorMenu: ToolbarContent, SidebarMenu: View, EditorToolbar: ToolbarContent>: View {
 
     /// Namespaces the workspace's toolbar items.
     let toolbarID: String
@@ -47,12 +47,13 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
+                .foregroundStyle(AppTheme.shared.foreground)
                 .toolbar {
                     if #available(macOS 26.0, *) {
                         ToolbarSpacer()
                             .sharedBackgroundVisibility(.hidden)
                     }
-                    ToolbarItem(id: "\(toolbarID).sidebar", placement: .primaryAction) {
+                    ToolbarItem {
                         if SidebarMenu.self != EmptyView.self {
                             sidebarMenuContent(showsSidebar)
                         } else {
@@ -60,6 +61,7 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                         }
                     }
                 }
+                .fontDesign(.serif)
                 .toolbar(removing: .sidebarToggle)
                 .listItemTint(Color.accentColor)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -74,9 +76,12 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                         editorToolbar
                     }
                 }
+                .foregroundStyle(AppTheme.shared.foreground)
+                .fontDesign(.serif)
                 .toolbarRole(.editor)
         } .inspector(isPresented: $showsInspector) {
             inspector
+                .foregroundStyle(AppTheme.shared.foreground)
                 .inspectorColumnWidth(250)
                 .background(theme.sidePaneBackground)
                 .toolbar {
@@ -85,19 +90,20 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                             .sharedBackgroundVisibility(.hidden)
                     }
                     if ExportControl.self != EmptyView.self {
-                        ToolbarItem(id: "\(toolbarID).export") {
+                        ToolbarItem {
                             // Keep one native item when a workspace swaps a group for a menu.
                             HStack(spacing: 0) { exportControl }
+                                .foregroundStyle(AppTheme.shared.foreground)
                         }
                     }
                     if #available(macOS 26.0, *) {
                         ToolbarSpacer(.fixed)
                             .sharedBackgroundVisibility(.hidden)
                     }
-                    ToolbarItem(id: "\(toolbarID).inspector") {
-                        if InspectorMenu.self != EmptyView.self {
-                            inspectorMenuContent
-                        } else {
+                    if InspectorMenu.self != EmptyView.self {
+                        inspectorMenuContent
+                    } else {
+                        ToolbarItem {
                             Button {
                                 showsInspector.toggle()
                             } label: {
@@ -107,9 +113,11 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                                 )
                             }
                             .help(showsInspector ? String(localized: "Hide inspector") : String(localized: "Show inspector"))
+                            .foregroundStyle(AppTheme.shared.foreground)
                         }
                     }
                 }
+                .fontDesign(.serif)
         }
         .focusedSceneValue(\.sidebarIsShown, showsSidebar)
         .focusedSceneValue(\.inspectorIsShown, $showsInspector)

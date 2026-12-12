@@ -247,6 +247,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         coordinator.parent.model.commitPendingMarkdown()
         coordinator.parent.model.detachPendingMarkdown(coordinator)
         coordinator.finder.detach()
+        coordinator.selectionToolbar.hide()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, PendingMarkdownSource {
@@ -293,6 +294,8 @@ struct RichMarkdownEditor: NSViewRepresentable {
             storage.setAttributedString(loaded)
             storage.normalizeTablesOnLoad(using: textView.document.style)
             storage.endEditing()
+            // Decoding already linked the citations.
+            pendingCitationRange = nil
 
             isLoading = false
 
@@ -327,12 +330,44 @@ struct RichMarkdownEditor: NSViewRepresentable {
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
 
+        /// Characters edited since citation links were last refreshed.
+        private var pendingCitationRange: NSRange?
+
+        /// Only records the edit. Relinking here would widen the storage's edited
+        /// range to every citation in the paragraph, and NSTextView then puts the
+        /// caret at the end of that range instead of after the typed character.
         func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
                          range editedRange: NSRange, changeInLength delta: Int) {
-            guard !isUpdatingCitationLinks else { return }
+            guard !isUpdatingCitationLinks, editedMask.contains(.editedCharacters) else { return }
+            guard var pending = pendingCitationRange else {
+                pendingCitationRange = editedRange
+                return
+            }
+            // Shift the earlier edit past this one when this one comes first.
+            if editedRange.location <= pending.location { pending.location += delta }
+            pendingCitationRange = NSUnionRange(pending, editedRange)
+        }
+
+        /// Relinks the edited paragraphs once the text view has placed the caret.
+        private func refreshCitationLinks() {
+            guard let pending = pendingCitationRange, let textView, let storage = textView.textStorage else { return }
+            pendingCitationRange = nil
+            let location = min(max(0, pending.location), storage.length)
+            let range = NSRange(location: location, length: min(max(0, pending.length), storage.length - location))
+            let selection = textView.selectedRanges
             isUpdatingCitationLinks = true
-            ManuscriptCitations.updateLinks(in: textStorage, editedRange: editedRange)
+            storage.beginEditing()
+            ManuscriptCitations.updateLinks(in: storage, editedRange: range)
+            storage.endEditing()
             isUpdatingCitationLinks = false
+            if textView.selectedRanges != selection { textView.selectedRanges = selection }
+        }
+
+        /// Double-clicking an equation reopens its source in the equation editor.
+        func textView(_ view: NSTextView, doubleClickedOn cell: any NSTextAttachmentCellProtocol,
+                      in cellFrame: NSRect, at charIndex: Int) {
+            guard view.isEditable, let equation = cell.attachment as? EquationAttachment else { return }
+            parent.session.promptInsertEquation(initialLatex: equation.latex, range: NSRange(location: charIndex, length: 1))
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -348,13 +383,17 @@ struct RichMarkdownEditor: NSViewRepresentable {
             guard let storage = view.textStorage else { return menu }
             guard let range = ManuscriptCitations.linkRange(in: storage, at: charIndex) else {
                 if view.selectedRange().length > 0 {
-                    let item = NSMenuItem(title: String(localized: "Add Comment"), action: #selector(addCommentFromMenu(_:)), keyEquivalent: "")
+                    let item = NSMenuItem(
+                        title: String(localized: "Add Comment"),
+                        action: #selector(addCommentFromMenu(_:)),
+                        keyEquivalent: ""
+                    )
                     item.target = self
                     menu.insertItem(item, at: 0)
+                    menu.insertItem(.separator(), at: 1)
                 }
                 return menu
             }
-
             let select = NSMenuItem(title: String(localized: "Select Citation"), action: #selector(selectCitation(_:)), keyEquivalent: "")
             select.target = self
             select.representedObject = NSValue(range: range)
@@ -513,6 +552,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView, !textView.hasMarkedText() else { return }
+            refreshCitationLinks()
             if !isEdited {
                 isEdited = true
                 parent.model.markPendingMarkdownEdited()
@@ -541,8 +581,40 @@ struct RichMarkdownEditor: NSViewRepresentable {
             textView?.textStorage.map(TrackedChanges.acceptedString)?.replacingOccurrences(of: "\n", with: "\n\n") ?? ""
         }
 
+        let selectionToolbar = SelectionToolbarController()
+
         func textViewDidChangeSelection(_ notification: Notification) {
             updateFormattingState()
+
+            if let textView = notification.object as? MarkdownRichTextView {
+                selectionToolbar.update(
+                    for: textView,
+                    // Weak captures: the strip's popover outlives this call and is owned by self.
+                    selectedTextColor: Binding<NSColor>(
+                        get: { [weak self, weak textView] in
+                            self?.parent.session.selectedTextColor
+                                .flatMap { NSColor.sRGB(colorCode: $0) }
+                                ?? textView?.textColor
+                                ?? .labelColor
+                        },
+                        set: { [weak self] newValue in
+                            self?.parent.session.setTextColor(newValue.sRGBColorCode)
+                        }
+                    ),
+                    onBold: { [weak self] in self?.toggleInlineStyle(.strong) },
+                    onItalic: { [weak self] in self?.toggleInlineStyle(.emphasis) },
+                    onStrikethrough: { [weak self] in self?.toggleInlineStyle(.strikethrough) },
+                    onCode: { [weak self] in self?.toggleInlineStyle(.code) },
+                    onSuper: { [weak self] in self?.toggleInlineStyle(.superScript) },
+                    onSub: { [weak self] in self?.toggleInlineStyle(.subScript) },
+                    onAddComment: { [weak self] in
+                        self?.parent.session.addCommentAtSelection()
+                    },
+                    isOn: { [weak self] style in
+                        self?.parent.session.selectedInlineStyle.contains(style) ?? false
+                    }
+                )
+            }
             // Only a click opens a comment: arrowing or typing through commented
             // text mustn't pop it up, or move focus into its fields.
             guard let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
@@ -554,6 +626,54 @@ struct RichMarkdownEditor: NSViewRepresentable {
                   let range = textView.commentRanges(id: ids[0]).first(where: { NSLocationInRange(location, $0) }) else { return }
             parent.session.showComments(ids, at: range)
         }
+        /// Looks up the text view when tapped, so the strip's cached actions never hold one.
+        private func toggleInlineStyle(_ style: MarkdownInlineStyle) {
+            guard let textView else { return }
+            let range = textView.selectedRange()
+            let currentStyle: MarkdownInlineStyle
+            if range.length > 0, let storage = textView.textStorage, range.location < storage.length {
+                let attrs = storage.attributes(at: range.location, effectiveRange: nil)
+                currentStyle = MarkdownInlineStyle(attrs)
+            } else {
+                currentStyle = MarkdownInlineStyle(textView.typingAttributes)
+            }
+
+            textView.setInlineStyle(style, enabled: !currentStyle.contains(style))
+            updateFormattingState()
+        }
+
+        private var symbolPopover: NSPopover?
+
+        func showSymbolPopover(relativeTo rect: NSRect? = nil, in textView: MarkdownRichTextView) {
+            let targetRect: NSRect
+            if let rect {
+                targetRect = rect
+            } else {
+                var actualRange = NSRange()
+                let screenRect = textView.firstRect(forCharacterRange: textView.selectedRange(), actualRange: &actualRange)
+                guard let window = textView.window else { return }
+                targetRect = textView.convert(window.convertFromScreen(screenRect), from: nil)
+            }
+
+            if symbolPopover == nil {
+                let grid = SymbolGridPopover { [weak textView] symbol in
+                    guard let textView else { return }
+                    textView.insertText(symbol, replacementRange: textView.selectedRange())
+                }
+                let hosting = NSHostingController(rootView: grid)
+                hosting.view.layoutSubtreeIfNeeded()
+                hosting.preferredContentSize = hosting.view.fittingSize
+
+                let pop = NSPopover()
+                pop.behavior = .semitransient
+                pop.contentViewController = hosting
+                self.symbolPopover = pop
+            }
+
+            symbolPopover?.show(relativeTo: targetRect, of: textView, preferredEdge: .maxY)
+            textView.window?.makeFirstResponder(textView)
+        }
+
 
         func textViewDidChangeTypingAttributes(_ notification: Notification) { updateFormattingState() }
 

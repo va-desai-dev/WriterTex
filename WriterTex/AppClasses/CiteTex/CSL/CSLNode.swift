@@ -28,7 +28,7 @@ nonisolated struct CSLNode: Sendable {
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         guard parser.parse(), let root = delegate.root else {
-            throw CSLError.malformed(parser.parserError?.localizedDescription ?? "Not a CSL file.")
+            throw CSLError.malformed(parser.parserError?.localizedDescription ?? String(localized: "Not a CSL file."))
         }
         return root
     }

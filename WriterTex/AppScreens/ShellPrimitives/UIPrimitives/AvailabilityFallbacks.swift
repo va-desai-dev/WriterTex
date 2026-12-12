@@ -42,6 +42,18 @@ extension View {
         }
     }
 
+    @ViewBuilder
+    func tintedGlassOrPlainMaterial(in shape: some Shape, tint: Color) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(
+                .regular.tint(tint),
+                in: shape
+            )
+        } else {
+            background(.regularMaterial, in: shape).tint(tint)
+        }
+    }
+
     /// `glassEffect()` with its default capsule, or a regular material capsule.
     @ViewBuilder
     func glassOrMaterial() -> some View {
@@ -96,6 +108,20 @@ extension View {
     func safeAreaBarOrInset<V: View>(
         edge: VerticalEdge,
         alignment: HorizontalAlignment = .center,
+        spacing: CGFloat? = nil,
+        @ViewBuilder content: () -> V
+    ) -> some View {
+        if #available(macOS 26.0, *) {
+            safeAreaBar(edge: edge, alignment: alignment, spacing: spacing, content: content)
+        } else {
+            safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
+        }
+    }
+
+    @ViewBuilder
+    func horizontalBarOrInset<V: View>(
+        edge: HorizontalEdge,
+        alignment: VerticalAlignment = .center,
         spacing: CGFloat? = nil,
         @ViewBuilder content: () -> V
     ) -> some View {

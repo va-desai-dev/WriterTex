@@ -66,7 +66,7 @@ extension PathCanvasState {
             }
             if let center = state.labelPosition(for: edge) {
                 let size = (edge.estimateLabel as NSString).size(withAttributes: [
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+                    .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
                 ])
                 bounds = bounds.union(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
                                              width: size.width, height: size.height))

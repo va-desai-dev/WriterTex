@@ -23,7 +23,8 @@ struct ManuscriptCitationSource {
 /// exporters share, so PDF and Word come out the same.
 @MainActor enum ManuscriptCitations {
     private static let linkScheme = "writertex-citation"
-    private static let markerPattern = try! NSRegularExpression(pattern: #"\[[^\]\n]*@[^\]\n]+\]"#)
+    /// No `[` inside, so a marker still being typed doesn't run on to the next citation's `]`.
+    private static let markerPattern = try! NSRegularExpression(pattern: #"\[[^\[\]\n]*@[^\[\]\n]+\]"#)
 
     static func isLink(_ value: Any?) -> Bool {
         let url = value as? URL ?? (value as? String).flatMap(URL.init(string:))

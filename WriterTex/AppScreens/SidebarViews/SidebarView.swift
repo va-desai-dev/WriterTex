@@ -6,6 +6,7 @@
 //
 import SwiftUI
 import UniformTypeIdentifiers
+import TipKit
 
 
 struct TableOfContentsSidebar: View {
@@ -59,6 +60,10 @@ struct TableOfContentsSidebar: View {
             .padding(.leading, CGFloat(row.depth) * 14)
         }
         .listStyle(.inset)
+        .overlay(alignment: .top) {
+            InlineTipBanner(tip: AppTip.researchAndEditor(.manuscriptOutline))
+                .frame(maxWidth: .infinity)
+        }
     }
 
     private func fontForLevel(_ level: Int) -> Font {
@@ -105,48 +110,39 @@ struct ReviewSidebarTab: View {
 
     var body: some View {
         let openComments = session.openComments
-        if openComments.isEmpty {
-            ContentUnavailableView("No Unresolved Comments", systemImage: "checkmark.bubble.fill")
-                .frame(
-                    maxWidth: .infinity,
-                    maxHeight: .infinity,
-                    alignment: .init(horizontal: .center, vertical: .center)
-                )
-        } else {
-            ForEach(openComments) { comment in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        AuthorAvatarView(imageData: comment.authorIcon, author: comment.author, size: 16)
-                        Text(comment.author)
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Button {
-                            session.resolveComment(id: comment.id)
-                        } label: {
-                            Image(systemName: "checkmark.circle")
-                                .foregroundStyle(.green)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Resolve")
+        ForEach(openComments) { comment in
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    AuthorAvatarView(imageData: comment.authorIcon, author: comment.author, size: 16)
+                    Text(comment.author)
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button {
+                        session.resolveComment(id: comment.id)
+                    } label: {
+                        Image(systemName: "checkmark.circle")
+                            .foregroundStyle(.green)
                     }
-                    Text(comment.body.isEmpty ? "Empty note..." : comment.body)
-                        .font(.caption)
-                        .foregroundStyle(comment.body.isEmpty ? .tertiary : .primary)
-                        .lineLimit(3)
+                    .buttonStyle(.plain)
+                    .help("Resolve")
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 8)
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .background(
-                    AppTheme.shared.secondary.opacity(0.4),
-                    in: RoundedRectangle(
-                        cornerRadius: 8,
-                        style: .continuous
-                    )
+                Text(comment.body.isEmpty ? String(localized: "Empty note...") : comment.body)
+                    .font(.caption)
+                    .foregroundStyle(comment.body.isEmpty ? .tertiary : .primary)
+                    .lineLimit(3)
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(
+                AppTheme.shared.secondary.opacity(0.4),
+                in: RoundedRectangle(
+                    cornerRadius: 8,
+                    style: .continuous
                 )
-                .onTapGesture {
-                    session.showComment(id: comment.id)
-                }
+            )
+            .onTapGesture {
+                session.showComment(id: comment.id)
             }
         }
     }
@@ -169,7 +165,7 @@ struct CommentSidebarHeader: View {
             Spacer()
             DynamicLiquidGlassStrip {
                 Toggle(isOn: Bindable(session).isTrackingChanges) {
-                    Label(session.isTrackingChanges ? "Edit Mode" : "Review Mode", systemImage: session.isTrackingChanges ? "pencil.line" : "bubble.and.pencil.rtl")
+                    Label(session.isTrackingChanges ? String(localized: "Edit Mode") : String(localized: "Review Mode"), systemImage: session.isTrackingChanges ? "pencil.line" : "bubble.and.pencil.rtl")
                 }
                 .toggleStyle(.button)
                 .buttonStyle(.glassSegment)
@@ -214,7 +210,6 @@ struct CommentSidebarHeader: View {
 struct ManuscriptSidebar: View {
     let session: ManuscriptSession
     let editor: EditorSession
-
     let headings: [DecodedHeading]
     @Binding var selectedTab: SidebarTabs
     @State private var confirmsDeleteAll = false
@@ -244,6 +239,20 @@ struct ManuscriptSidebar: View {
                     List {
                         ReviewSidebarTab(session: editor)
                     }
+                    .overlay(alignment: .center) {
+                        if editor.openComments.isEmpty {
+                            ContentUnavailableView("No Unresolved Comments", systemImage: "checkmark.bubble.fill")
+                                .frame(
+                                    maxWidth: .infinity,
+                                    maxHeight: .infinity,
+                                    alignment: .init(horizontal: .center, vertical: .center)
+                                )
+                        }
+                    }
+                    .overlay(alignment: .top) {
+                        InlineTipBanner(tip: AppTip.researchAndEditor(.reviewComments))
+                            .frame(maxWidth: .infinity)
+                    }
                     .safeAreaBarOrInset(edge: .top) {
                         PaneBar {
                             CommentSidebarHeader(
@@ -272,7 +281,7 @@ private struct ManuscriptBibliographyRow: View {
                     Button("Stop Using This Bibliography") { library.select(nil) }
                 }
         } else if let missing = file.unreachableBibliography {
-            DocumentRow(title: missing, detail: "Not available on this Mac", icon: Image(systemName: "exclamationmark.triangle"), url: nil)
+            DocumentRow(title: missing, detail: String(localized: "Not available on this Mac"), icon: Image(systemName: "exclamationmark.triangle"), url: nil)
             Button("Locate…", action: library.chooseOtherFile)
         } else {
             Button("Choose Bibliography…", systemImage: "plus", action: library.chooseOtherFile)
@@ -337,6 +346,9 @@ struct NotebookSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .overlay(alignment: .top) {
+            InlineTipBanner(tip: AppTip.analysisNotebook(.sidebar))
+        }
         .scrollContentBackground(.hidden)
         .overlay {
             if model.availableDatasets.isEmpty {
@@ -345,7 +357,13 @@ struct NotebookSidebar: View {
                 } description: {
                     Text("Import CSV files. They’re copied into the notebook, so it opens the same anywhere.")
                 } actions: {
-                    Button("Import CSV…") { isImporting = true }
+                    Button { isImporting = true } label: {
+                        HStack {
+                            Label("Import CSV", image: "table.fill.plus")
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .buttonStyle(.glassTitleButton)
                 }
             }
         }

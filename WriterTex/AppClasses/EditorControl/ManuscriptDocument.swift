@@ -31,6 +31,8 @@ nonisolated struct ManuscriptDocument: Codable {
         var trackedDeletion: String? = nil
         /// The comments the run is anchored to, oldest first. Absent in older files.
         var comments: [String]? = nil
+        /// An equation's LaTeX source; the RTFD keeps only a placeholder for it. Absent in older files.
+        var latex: String? = nil
         /// One comment, as the first files with comments stored it; read, never written.
         var comment: String? = nil
         var commentIDs: [String] { comments ?? comment.map { [$0] } ?? [] }
@@ -175,7 +177,13 @@ nonisolated struct ManuscriptDocument: Codable {
         native.removeAttribute(.link, range: NSRange(location: 0, length: native.length))
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
             let attachment = attributes[.attachment] as? NSTextAttachment
-            if let attachment, attachment.fileWrapper == nil, let data = attachment.image?.tiffRepresentation {
+            let equation = attachment as? EquationAttachment
+            if let equation {
+                // The source keeps the character in place; the run below carries it back.
+                let wrapper = FileWrapper(regularFileWithContents: Data(equation.latex.utf8))
+                wrapper.preferredFilename = "Equation.tex"
+                native.addAttribute(.attachment, value: NSTextAttachment(fileWrapper: wrapper), range: range)
+            } else if let attachment, attachment.fileWrapper == nil, let data = attachment.image?.tiffRepresentation {
                 let wrapper = FileWrapper(regularFileWithContents: data)
                 wrapper.preferredFilename = "Figure.tiff"
                 let stored = NSTextAttachment(fileWrapper: wrapper)
@@ -214,7 +222,7 @@ nonisolated struct ManuscriptDocument: Codable {
                     heading: attributes[.markdownHeading] as? Int,
                     inline: attributes[.markdownInline] as? Int,
                     span: attributes[.markdownSpan] as? String, blocks: ids, lists: listIDs,
-                    attachmentBounds: attachment?.bounds, link: Self.storedLink(attributes[.link]),
+                    attachmentBounds: equation == nil ? attachment?.bounds : nil, link: Self.storedLink(attributes[.link]),
                     capitalization: (attributes[.manuscriptCapitalization] as? String).flatMap(ManuscriptStyle.Capitalization.init(rawValue:)),
                     font: attributes[.manuscriptFont] as? String,
                     fontSize: attributes[.manuscriptFontSize] as? CGFloat,
@@ -223,7 +231,8 @@ nonisolated struct ManuscriptDocument: Codable {
                     highlightColor: attributes[.manuscriptHighlightColor] as? String,
                     trackedInsertion: attributes[.trackedInsertion] as? String,
                     trackedDeletion: attributes[.trackedDeletion] as? String,
-                    comments: Optional(DocumentComment.ids(attributes[.commentID])).flatMap { $0.isEmpty ? nil : $0 }
+                    comments: Optional(DocumentComment.ids(attributes[.commentID])).flatMap { $0.isEmpty ? nil : $0 },
+                    latex: equation?.latex
                    )
             )
         }
@@ -283,6 +292,10 @@ nonisolated struct ManuscriptDocument: Codable {
             if let color = run.highlightColor { text.addAttribute(.manuscriptHighlightColor, value: color, range: range) }
             text.enumerateAttribute(.attachment, in: range) { value, subrange, _ in
                 guard let attachment = value as? NSTextAttachment else { return }
+                if let latex = run.latex {
+                    text.addAttribute(.attachment, value: EquationAttachment(latex: latex), range: subrange)
+                    return
+                }
                 if attachment.image == nil {
                     attachment.image = attachment.fileWrapper?.regularFileContents.flatMap(NSImage.init(data:))
                         ?? (attachment.attachmentCell as? NSCell)?.image
@@ -310,7 +323,10 @@ nonisolated struct ManuscriptDocument: Codable {
                 }
                 paragraph.textBlocks = run.blocks.map { blocks[$0] } + cells
                 paragraph.textLists = run.lists.map { lists[$0] }
-                text.addAttribute(.paragraphStyle, value: paragraph, range: subrange)
+                // List geometry comes from the style sheet, not the file, so items
+                // saved under an older indent step line up with ones nested now.
+                let restored = paragraph.textLists.isEmpty ? paragraph : document.style.listParagraphStyle(paragraph.textLists, from: paragraph)
+                text.addAttribute(.paragraphStyle, value: restored, range: subrange)
             }
         }
         document.style.restyle(text, in: NSRange(location: 0, length: text.length))

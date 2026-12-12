@@ -23,6 +23,23 @@ linked to the app dylib cannot cover. It terminates only the child app it starts
 python3 Tests/run-checks.py <DerivedData> AppLaunchChecks.py
 ```
 
+# Localization checks
+
+After a Debug build, run:
+
+```sh
+python3 Tests/LocalizationChecks.py <DerivedData>
+python3 Tests/run-checks.py <DerivedData> LocalizationRuntimeChecks.swift
+node Tests/LocalizationPopupChecks.js
+```
+
+Checks all seven translation languages, translation states, format arguments,
+links, embedded symbols, compiler-extracted keys, and the app and extension's
+bundled translations. The native check runs a fresh process per language to
+verify highlight tooltips, import summaries, citation metadata, and onboarding
+text while preserving user-authored reference content. The popup check exercises
+five capture outcomes in English and all seven translation languages.
+
 # Find-bar keyboard focus checks
 
 ```sh

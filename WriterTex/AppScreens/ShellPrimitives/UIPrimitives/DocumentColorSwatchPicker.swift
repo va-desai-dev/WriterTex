@@ -15,6 +15,7 @@ struct TextColorPicker: View {
     @Binding var selectedColor: NSColor
     var supportsClear: Bool = false
     let labelStyle: LabelShape
+    var selectedMultiple: Bool = false
 
     enum LabelShape: String, CaseIterable, Identifiable, Sendable {
         case circle, capsule, char
@@ -121,7 +122,7 @@ struct TextColorPicker: View {
         Button {
             isPopoverPresented.toggle()
         } label: {
-            if supportsClear, selectedColor == .clear {
+            if (supportsClear && selectedColor == .clear) || selectedMultiple {
                 ZStack {
                     Circle()
                         .fill(Color.white)
@@ -158,9 +159,39 @@ struct TextColorPicker: View {
             Button {
                 isPopoverPresented.toggle()
             } label: {
-                Capsule(style: .continuous)
-                    .fill(Color(nsColor: selectedColor))
+                if supportsClear, selectedColor == .clear {
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(Color.white)
+                        Rectangle()
+                            .fill(Color.red)
+                            .frame(width: 60, height: 1.5)
+                            .rotationEffect(.degrees(-45))
+                    }
                     .frame(width: 60, height: 22)
+                    .clipShape(Capsule(style: .continuous))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                selectedColor.alphaComponent < 0.05 ? Color.accentColor : Color.primary.opacity(0.25),
+                                lineWidth: selectedColor.alphaComponent < 0.05 ? 2 : 1
+                            )
+                    )
+                } else if selectedMultiple {
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                                startPoint: .bottomLeading,
+                                endPoint: .topTrailing
+                            )
+                        )
+                        .frame(width: 60, height: 22)
+                } else {
+                    Capsule(style: .continuous)
+                        .fill(Color(nsColor: selectedColor))
+                        .frame(width: 60, height: 22)
+                }
             }
             .buttonStyle(.plain)
             .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
@@ -243,6 +274,9 @@ struct TextColorPicker: View {
             if supportsClear {
                 swatchCell(.clear)
             }
+            if selectedMultiple {
+                swatchCell(.clear)
+            }
         }
         .padding(10)
     }
@@ -258,12 +292,23 @@ struct TextColorPicker: View {
         } label: {
             ZStack {
                 if isClearSwatch {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.white)
-                    Rectangle()
-                        .fill(Color.red)
-                        .frame(width: 34, height: 1.5)
-                        .rotationEffect(.degrees(-26))
+                    if selectedMultiple {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                                    startPoint: .bottomLeading,
+                                    endPoint: .topTrailing
+                                )
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color.white)
+                        Rectangle()
+                            .fill(Color.red)
+                            .frame(width: 34, height: 1.5)
+                            .rotationEffect(.degrees(-26))
+                    }
                 } else {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(Color(nsColor: nsColor))

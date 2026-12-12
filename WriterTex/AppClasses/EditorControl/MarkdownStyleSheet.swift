@@ -95,9 +95,11 @@ struct ManuscriptStyle: Codable, Equatable {
 
     /// Font family for body and headings; nil is the system font.
     var fontFamily: String?
+    var monoFontFamily: String?
     /// Whether fonts the author chose in the editor survive export. The manuals
     /// leave it off, so APA and the rest always set their own type.
     var keepsEditorFonts = false
+    var keepsEditorMonoFonts = false
     var keepsEditorParagraphStyles = false
     var body: Level
     /// Headings 1–6, in order.
@@ -107,17 +109,18 @@ struct ManuscriptStyle: Codable, Equatable {
     /// Points a reference's second and later lines hang in, when the citation style hangs them.
     var referencesHanging: CGFloat = 36
     /// Line spacing as a multiple of single spacing: 1, 1.15, 1.5, 2.
-    var lineSpacing: CGFloat = 1.15
+    var lineSpacing: CGFloat = 1.0
 
     /// 0 is body; 1–6 are headings.
     func level(_ heading: Int) -> Level {
         headings.indices.contains(heading - 1) ? headings[heading - 1] : body
     }
 
-    init(fontFamily: String? = nil, body: Level, headings: [Level], firstLineIndent: CGFloat = 0,
+    init(fontFamily: String? = "Georgia", monoFontFamily: String? = "Courier New", body: Level, headings: [Level], firstLineIndent: CGFloat = 0,
          referencesHanging: CGFloat = 36, lineSpacing: CGFloat) {
         self.fontFamily = fontFamily
         self.body = body
+        self.monoFontFamily = monoFontFamily
         self.headings = headings
         self.firstLineIndent = firstLineIndent
         self.referencesHanging = referencesHanging
@@ -128,7 +131,16 @@ struct ManuscriptStyle: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         fontFamily = try container.decodeIfPresent(String.self, forKey: .fontFamily)
+        if fontFamily == nil || fontFamily?.hasPrefix(".") == true {
+            fontFamily = "Georgia"
+        }
+        monoFontFamily = try container.decodeIfPresent(String.self, forKey: .monoFontFamily)
+        if monoFontFamily == nil || monoFontFamily?.hasPrefix(".") == true {
+            monoFontFamily = "Courier New"
+        }
         keepsEditorFonts = try container.decodeIfPresent(Bool.self, forKey: .keepsEditorFonts) ?? false
+        keepsEditorMonoFonts = try container
+            .decodeIfPresent(Bool.self, forKey: .keepsEditorMonoFonts) ?? false
         keepsEditorParagraphStyles = try container.decodeIfPresent(Bool.self, forKey: .keepsEditorParagraphStyles) ?? false
         body = try container.decode(Level.self, forKey: .body)
         headings = try container.decode([Level].self, forKey: .headings)
@@ -147,11 +159,18 @@ struct ManuscriptStyle: Codable, Equatable {
     }
 
     static let screen = ManuscriptStyle(
-        body: Level(size: 14, spaceAfter: 8),
-        headings: [26, 22, 18, 16, 14, 14].enumerated().map { index, size in
-            Level(size: size, bold: true, spaceBefore: index < 2 ? 10 : 6, spaceAfter: 8)
-        },
-        lineSpacing: 1.15)
+        fontFamily: "Georgia",
+        monoFontFamily: "Courier New",
+        body: Level(size: 12, spaceAfter: 6),
+        headings: [
+            Level(size: 16, capitalization: .upper, bold: true, spaceAfter: 6),
+            Level(size: 14, capitalization: .title, bold: true, spaceAfter: 6),
+            Level(size: 14, capitalization: .title, bold: true, italic: true, spaceAfter: 6),
+            Level(size: 12, capitalization: .title, bold: true, spaceAfter: 6),
+            Level(size: 12, bold: true, italic: true, spaceAfter: 6),
+            Level(size: 12, italic: true, spaceAfter: 6),
+            ],
+        lineSpacing: 1.0)
 
     /// A bare academic manuscript, as APA 7 asks: one size throughout, levels told
     /// apart by emphasis, double-spaced with no extra space between paragraphs,
@@ -221,12 +240,12 @@ struct ManuscriptPalette: Equatable {
         var fill: NSColor { nsColor.withAlphaComponent(0.32) }
 
         static let highlightSwatches: [HighlightSwatch] = [
-            HighlightSwatch(name: "Yellow", nsColor: .systemYellow),
-            HighlightSwatch(name: "Pink", nsColor: .systemPink),
-            HighlightSwatch(name: "Purple", nsColor: .systemPurple),
-            HighlightSwatch(name: "Blue", nsColor: .systemBlue),
-            HighlightSwatch(name: "Mint", nsColor: .systemMint),
-            HighlightSwatch(name: "Orange", nsColor: .systemOrange)
+            HighlightSwatch(name: String(localized: "Yellow"), nsColor: .systemYellow),
+            HighlightSwatch(name: String(localized: "Pink"), nsColor: .systemPink),
+            HighlightSwatch(name: String(localized: "Purple"), nsColor: .systemPurple),
+            HighlightSwatch(name: String(localized: "Blue"), nsColor: .systemBlue),
+            HighlightSwatch(name: String(localized: "Mint"), nsColor: .systemMint),
+            HighlightSwatch(name: String(localized: "Orange"), nsColor: .systemOrange)
         ]
     }
 
@@ -379,24 +398,28 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         (medium == .editor ? styles[.body].color : nil).flatMap { NSColor.sRGB(colorCode: $0) } ?? theme.bodyText
     }
 
+    /// Code is plain monospaced text on a fill, as in Notes: a writing document
+    /// never runs the code editor's parsers.
+    var codeFont: NSFont { baseMonoFont(size: manuscript.body.size - 1) }
+    var codeFill: NSColor { codeBackground ?? theme.mutedText.withAlphaComponent(0.12) }
+
     /// An export's sheet: the author's style in ink on paper.
     static func export(_ manuscript: ManuscriptStyle, codeBackground: NSColor? = nil) -> Self {
         Self(theme: .print, manuscript: manuscript, medium: .export, codeBackground: codeBackground)
     }
 
-    /// Code is plain monospaced text on a fill, as in Notes: a writing document
-    /// never runs the code editor's parsers.
-    var codeFont: NSFont { .monospacedSystemFont(ofSize: manuscript.body.size - 1, weight: .regular) }
-    var codeFill: NSColor { codeBackground ?? theme.mutedText.withAlphaComponent(0.12) }
-
     /// Fonts by family, size and emphasis. Making them was most of the cost of
     /// styling a run, and a document asks for the same handful thousands of times.
     private struct FontKey: Hashable {
-        let family: String?, size: CGFloat, traits: UInt
+        let family: String?, size: CGFloat, traits: UInt?
     }
     private static var fonts: [FontKey: NSFont] = [:]
 
     func baseFont(size: CGFloat) -> NSFont { font(size: size, traits: [], family: manuscript.fontFamily) }
+
+    func baseMonoFont(size: CGFloat) -> NSFont {
+        font(size: size, traits: [], family: manuscript.monoFontFamily)
+    }
 
     /// The family a run is set in: the author's choice wherever this medium
     /// honors it, else its paragraph style's, else the manuscript's. The editor
@@ -404,6 +427,14 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     func fontFamily(for attributes: [NSAttributedString.Key: Any]) -> String? {
         let chosen = medium == .editor || manuscript.keepsEditorFonts ? attributes[.manuscriptFont] as? String : nil
         return chosen ?? paragraphStyle(for: attributes).fontFamily ?? manuscript.fontFamily
+    }
+
+    func monoFontFamily(for attributes: [NSAttributedString.Key: Any]) -> String? {
+        let chosen = medium == .editor || manuscript.keepsEditorMonoFonts ? attributes[.manuscriptMonoFont] as? String : nil
+        // Only the Code Block style's own font speaks for code; inline code in a
+        // body paragraph would otherwise take the body's serif.
+        let style = Self.styleKey(for: attributes) == .code ? paragraphStyle(for: attributes).fontFamily : nil
+        return chosen ?? style ?? manuscript.monoFontFamily
     }
 
     static let fontSizeRange: ClosedRange<CGFloat> = 1...512
@@ -415,12 +446,14 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     }
 
     func fontSize(for attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-        let chosen = medium == .editor || manuscript.keepsEditorFonts ? attributes[.manuscriptFontSize] as? CGFloat : nil
+        let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
+        let code = MarkdownInlineStyle(attributes).contains(.code) || block is MarkdownCodeBlock
+        // Code keeps its size under the code-font switch, as it keeps its family.
+        let keeps = code ? manuscript.keepsEditorMonoFonts : manuscript.keepsEditorFonts
+        let chosen = medium == .editor || keeps ? attributes[.manuscriptFontSize] as? CGFloat : nil
         if let size = chosen ?? paragraphStyle(for: attributes).fontSize,
            size.isFinite, Self.fontSizeRange.contains(size) { return size }
-        let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
-        if MarkdownInlineStyle(attributes)
-            .contains(.code) || block is MarkdownCodeBlock { return codeFont.pointSize }
+        if code { return codeFont.pointSize }
         return manuscript.level(attributes[.markdownHeading] as? Int ?? 0).size
     }
 
@@ -429,11 +462,12 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         if let font = Self.fonts[key] { return font }
         // A family no longer installed falls back to the system font, never to nothing.
         let base = family.flatMap { NSFontManager.shared.font(withFamily: $0, traits: [], weight: 5, size: size) }
-            ?? .systemFont(ofSize: size)
+            ?? GlobalSerifAppearance.unstyledSystemFont(ofSize: size)
         let font = traits.isEmpty ? base : NSFontManager.shared.convert(base, toHaveTrait: traits)
         Self.fonts[key] = font
         return font
     }
+
 
     var bodyParagraphStyle: NSParagraphStyle { spaced(.default, heading: nil) }
 
@@ -448,12 +482,11 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         let multiple: CGFloat = code ? 1 : manuscript.lineSpacing
         // Cells, code and list items sit close; their blocks carry the margins.
         var before: CGFloat = code || block is NSTextTableBlock || !paragraph.textLists.isEmpty ? 0 : level.spaceBefore
-        var after: CGFloat = code || block is NSTextTableBlock ? 0
-            : paragraph.textLists.isEmpty ? level.spaceAfter : min(level.spaceAfter, 3)
+        var after: CGFloat = code || block is NSTextTableBlock ? 0 : level.spaceAfter
         let lineMultiple: CGFloat, minimumHeight: CGFloat
         switch medium {
         case .editor:
-                let font: NSFont = code || block is MarkdownCodeBlock ? .monospacedSystemFont(ofSize: fontSize ?? codeFont.pointSize, weight: .regular) : block is MarkdownRuleBlock ? .systemFont(ofSize: 4) : baseFont(
+                let font: NSFont = code || block is MarkdownCodeBlock ? baseMonoFont(size: fontSize ?? codeFont.pointSize) : block is MarkdownRuleBlock ? GlobalSerifAppearance.unstyledSystemFont(ofSize: 4) : baseFont(
                     size: fontSize ?? level.size
                 )
             lineMultiple = 0
@@ -468,7 +501,8 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         // blocks and references lay out their own lines.
         let prose = paragraph.textBlocks.isEmpty && paragraph.textLists.isEmpty && !isReference
         let alignment = prose ? (alignmentOverride ?? level.alignment.native) : paragraph.alignment
-        let firstLine = prose ? (heading == nil && !isFigure ? manuscript.firstLineIndent : 0) : paragraph.firstLineHeadIndent
+        // An indented paragraph's first line moves with the rest of it.
+        let firstLine = prose ? paragraph.headIndent + (heading == nil && !isFigure ? manuscript.firstLineIndent : 0) : paragraph.firstLineHeadIndent
         // Every line metric is compared, so one the other medium stored (or an
         // older file carried) never survives into this one.
         guard paragraph.minimumLineHeight != minimumHeight || paragraph.maximumLineHeight != 0 || paragraph.lineSpacing != 0
@@ -499,8 +533,10 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
     func font(for attributes: [NSAttributedString.Key: Any]) -> NSFont {
         let block = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.last
         let inline = MarkdownInlineStyle(attributes)
-        if block is MarkdownRuleBlock { return .systemFont(ofSize: 4) }
-        if inline.contains(.code) || block is MarkdownCodeBlock { return .monospacedSystemFont(ofSize: fontSize(for: attributes), weight: .regular) }
+        if block is MarkdownRuleBlock { return GlobalSerifAppearance.unstyledSystemFont(ofSize: 4) }
+        if inline.contains(.code) || block is MarkdownCodeBlock {
+            return font(size: fontSize(for: attributes), traits: [], family: monoFontFamily(for: attributes))
+        }
         let styled = inline.effective(inherited: traits(of: Self.styleKey(for: attributes)))
         var traits: NSFontTraitMask = []
         // Header cells are bold by position.
@@ -672,16 +708,20 @@ struct MarkdownInlineStyle: OptionSet, Hashable {
         return spaced(style, heading: level == 0 ? nil : level)
     }
 
-    /// Indents and marker tabs for a paragraph nested `depth` lists deep.
     func listParagraphStyle(_ lists: [NSTextList], from base: NSParagraphStyle) -> NSParagraphStyle {
+        let step: CGFloat = 36
         let style = base.mutableCopy() as! NSMutableParagraphStyle
-        let indent = CGFloat(lists.count) * 24
+        let indent = CGFloat(lists.count) * step
         style.textLists = lists
         style.headIndent = indent
-        style.firstLineHeadIndent = indent - 24
-        style.tabStops = [NSTextTab(textAlignment: .right, location: indent - 6), NSTextTab(textAlignment: .left, location: indent)]
+        style.firstLineHeadIndent = max(0, indent - step)
+        style.tabStops = [
+            NSTextTab(textAlignment: .right, location: max(0, indent - 8)),
+            NSTextTab(textAlignment: .left, location: indent)
+        ]
         return spaced(style, heading: nil)
     }
+
 
     func quoteBlock() -> MarkdownQuoteBlock {
         let block = MarkdownQuoteBlock()

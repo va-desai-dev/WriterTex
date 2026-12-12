@@ -27,55 +27,109 @@ struct StylingInspector: View {
                     HighlightToggle(session: editor)
                 }
                 .frame(maxWidth: .infinity)
+                Divider()
+            }
+            VStack(spacing: 12) {
                 HStack {
                     AlignmentPicker(session: editor)
                     InlineStylePicker(session: editor).baselineToggle
                 }
+                indentPicker
+                ListKindPicker(session: editor)
+                Divider()
             }
             VStack(spacing: 12) {
-                Divider()
                 SelectionColorPicker(
                     session: editor,
                     roleColor: styleSheet.color(of: editor.selectedStyle ?? .body)
                 )
+                let palette = ManuscriptPalette.paper(session.editor.pageColors)
+                colorPicker("Page Color", selection: binding(\.page, showing: palette.page))
+                    .contextMenu {
+                        Button("Use Default Page Color") {
+                            var colors = session.editor.pageColors
+                            colors.page = nil
+                            session.editor.setPageColors(colors, undoManager: undoManager)
+                        }
+                        .disabled(session.editor.pageColors.page == nil)
+                    }
                 Divider()
             }
-            VStack(spacing: 12) {
-                let palette = ManuscriptPalette.paper(session.editor.pageColors)
-                colorPicker("Page Background", selection: binding(\.page, showing: palette.page), supportsOpacity: false)
-            }
-            .frame(alignment: .center)
-            .contextMenu {
-                Button("Use Default Page Color") {
-                    var colors = session.editor.pageColors
-                    colors.page = nil
-                    session.editor.setPageColors(colors, undoManager: undoManager)
-                }
-                .disabled(session.editor.pageColors.page == nil)
-            }
         }
+        .foregroundStyle(Color.foreground)
         .listStyle(.sidebar)
         .dynamicTypeSize(.medium)
         .scrollContentBackground(.hidden)
+        .overlay(alignment: .top) {
+            InlineTipBanner(tip: AppTip.researchAndEditor(.editor3))
+                .frame(maxWidth: .infinity)
+        }
+        .overlay(alignment: .top) {
+            InlineTipBanner(tip: AppTip.researchAndEditor(.editor2))
+                .frame(maxWidth: .infinity)
+        }
+        .overlay(alignment: .top) {
+            InlineTipBanner(tip: AppTip.researchAndEditor(.editor1))
+                .frame(maxWidth: .infinity)
+        }
         .safeAreaBarOrInset(edge: .top) {
-            PaneBar {
-                VStack {
-                    ParagraphTypeStyles(session: editor)
-                    Divider()
+            VStack {
+                PaneBar(showsDivider: false) {
+                    ParagraphStylePickerView(session: editor)
                 }
+                Divider()
             }
         }
     }
+
+    @ViewBuilder private var indentPicker: some View {
+        HStack(spacing: 0) {
+            Button {
+                editor.adjustIndent(false)
+            } label: {
+                Label("Outdent", systemImage: "decrease.indent")
+                    .labelStyle(.iconOnly)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(.rect)
+            }
+            .disabled(editor.selectionInTable)
+            .toggleStyle(.button)
+            .buttonStyle(.plain)
+            .help("Outdent")
+            Divider()
+            Button {
+                editor.adjustIndent(true)
+            } label: {
+                Label("Indent", systemImage: "increase.indent")
+                    .labelStyle(.iconOnly)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(.rect)
+            }
+            .disabled(editor.selectionInTable)
+            .toggleStyle(.button)
+            .buttonStyle(.plain)
+            .help("Indent")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
+        .clipShape(.rect(cornerRadius: 6, style: .continuous))
+    }
+
     @ViewBuilder
-    private func colorPicker(_ label: LocalizedStringKey, selection: Binding<Color>, supportsOpacity: Bool) -> some View {
+    private func colorPicker(_ label: LocalizedStringKey, selection: Binding<NSColor>) -> some View {
         HStack {
             Text(label)
                 .font(.headline)
                 .fontWeight(.semibold)
             Spacer()
-            ColorPicker(label, selection: selection, supportsOpacity: supportsOpacity)
-                .help(label)
-                .labelsHidden()
+            TextColorPicker(
+                selectedColor: selection,
+                labelStyle: .capsule
+            )
+            .labelsHidden()
+            .help(label)
         }
     }
 
@@ -126,12 +180,12 @@ struct StylingInspector: View {
         MarkdownStyleSheet.editor(.paper(session.editor.pageColors), styles: session.editor.styles)
     }
 
-    private func binding(_ slot: WritableKeyPath<PageColors, String?>, showing color: NSColor) -> Binding<Color> {
+    private func binding(_ slot: WritableKeyPath<PageColors, String?>, showing color: NSColor) -> Binding<NSColor> {
         Binding {
-            Color(nsColor: color)
+            color
         } set: { newValue in
             var colors = session.editor.pageColors
-            colors[keyPath: slot] = NSColor(newValue).sRGBColorCode
+            colors[keyPath: slot] = newValue.sRGBColorCode
             session.editor.setPageColors(colors, undoManager: undoManager)
         }
     }
@@ -146,19 +200,17 @@ struct SelectionColorPicker: View {
 
     var body: some View {
         HStack {
-            if session.selectionMixesColors {
-                Text("Multiple Colors")
-                    .foregroundStyle(.secondary)
-            }
-            Group {
-                Text("Font Color")
-                    .font(.headline)
-                    .fontWeight(.semibold)
-                Spacer()
-                TextColorPicker(selectedColor: selection, labelStyle: .capsule)
-                    .labelsHidden()
-                    .help("Font Color")
-            }
+            Text("Font Color")
+                .font(.headline)
+                .fontWeight(.semibold)
+            Spacer()
+            TextColorPicker(
+                selectedColor: selection,
+                labelStyle: .capsule,
+                selectedMultiple: session.selectionMixesColors,
+            )
+            .labelsHidden()
+            .help("Font Color")
         }
         .disabled(!session.hasManuscriptEditor)
     }
@@ -367,7 +419,7 @@ struct HighlightToggle: View {
             // 1. Primary action: toggles highlight on/off using the active swatch color
             Toggle(isOn: inlineBinding(for: .highlight)) {
                 Label("Highlight", systemImage: "highlighter")
-                    .foregroundStyle(isHighlighted ? activeHighlightColor : Color.primary)
+                    .foregroundStyle(isHighlighted ? activeHighlightColor : Color.foreground)
                     .padding(.leading, 10)
                     .padding(.trailing, 6)
                     .padding(.vertical, 8)
@@ -385,7 +437,7 @@ struct HighlightToggle: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
@@ -438,7 +490,7 @@ struct HighlightToggle: View {
             } label: {
                 Image(systemName: "nosign")
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
@@ -517,7 +569,6 @@ struct AlignmentPicker: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(.rect)
             }
-
             .toggleStyle(.button)
             .buttonStyle(.plain)
             Divider()
@@ -547,61 +598,11 @@ struct AlignmentPicker: View {
 }
 
 
-struct ParagraphTypeStyles: View {
+struct ListKindPicker: View {
     let session: EditorSession
-    private let style = MarkdownStyleSheet(theme: .screen, manuscript: .screen, medium: .editor)
-    private static let families = NSFontManager.shared.availableFontFamilies
-
-    private func blockQuoteBarImage() -> NSImage {
-        let size = NSSize(width: 6, height: 14)
-        let image = NSImage(size: size, flipped: false) { _ in
-            let barRect = NSRect(x: 1, y: 1, width: 2.5, height: 12)
-            let path = NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25)
-            NSColor.secondaryLabelColor.setFill()
-            path.fill()
-            return true
-        }
-        image.isTemplate = true // Adapts automatically to Light Mode, Dark Mode, and menu hover highlight
-        return image
-    }
 
     var body: some View {
         Menu {
-            ForEach(1...6, id: \.self) { level in
-                Toggle(isOn: Binding(
-                    get: { !session.isBlockQuote && !session.isCodeBlock && session.selectedListKind == nil && session.selectedHeadingLevel == level },
-                    set: { isOn in
-                        session.setHeadingLevel(isOn ? level : 0)
-                    }
-                )) {
-                    Text("Heading \(level)")
-                }
-                .disabled(!session.canSetHeadingLevel)
-            }
-            Toggle("Body", isOn: Binding(
-                get: { !session.isBlockQuote && !session.isCodeBlock && !session.selectionContainsList && session.selectedHeadingLevel == 0 },
-                set: { _ in
-                    session.setBodyStyle()
-                }
-            ))
-            .disabled(!session.canSetBodyStyle)
-            Divider()
-            Toggle(isOn: Binding(get: { session.isBlockQuote }, set: { session.setBlockQuote($0) })) {
-                Label {
-                    Text("Block Quote")
-                } icon: {
-                    Image(nsImage: blockQuoteBarImage())
-                        .foregroundStyle(Color.secondary)
-                }
-                .labelStyle(.titleAndIcon)
-            }
-            .disabled(!session.canSetBlockQuote)
-            Toggle(isOn: Binding(get: { session.isCodeBlock }, set: { session.setCodeBlock($0) })) {
-                Text("Code Block").monospaced()
-            }
-            .disabled(!session.canSetCodeBlock)
-            Divider()
-            // Unchecking the current list style turns it back into body text.
             ForEach(MarkdownListKind.allCases, id: \.self) { kind in
                 Toggle(isOn: Binding(get: {
                     session.selectedListKind == kind
@@ -616,87 +617,19 @@ struct ParagraphTypeStyles: View {
                 }
             }
             .disabled(!session.canSetListKind)
-            if session.selectionModifiesStyle {
-                Divider()
-                Button("Update Style to Match Selection") { session.updateStyleFromSelection() }
-                    .disabled(session.selectedStyle == nil || !session.canUpdateStyleFromSelection)
-                Button("Revert to Style") { session.revertToStyle() }
-            }
         } label: {
             HStack {
-                // A `*` marks a selection that overrides its style.
-                Text((session.isCodeBlock ? String(localized: "Code Block") : session.isBlockQuote ? String(localized: "Block Quote") : session.selectedListKind?.title
-                     ?? session.selectedHeadingLevel.map { $0 == 0 ? String(localized: "Body") : String(localized: "Heading \($0)") } ?? String(localized: "Mixed"))
-                     + (session.selectionModifiesStyle ? "*" : ""))
-                .foregroundStyle(Color(style.theme.bodyText))
-                .font(Font(stylePickerFont))
-                Spacer()
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8))
-                    .foregroundStyle(.black)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
-            .frame(height: 45)
-            .background(.white)
-            .clipShape(.rect(cornerRadius: 6, style: .continuous))
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .help("Paragraph Style")
-    }
-
-    private var stylePickerFont: NSFont {
-        let headinglevel = session.selectedHeadingLevel
-        if let headinglevel {
-            let nsFont = style.font(for: [.markdownHeading: headinglevel])
-            return nsFont
-        }
-        return NSFont.systemFont(ofSize: 14)
-    }
-}
-
-/// The family the selection is set in, saved with the manuscript. Export keeps
-/// it only when the export sheet says to; the manuals set their own type.
-struct InBodyWordFontMenu: View {
-    let session: EditorSession
-    private static let families = NSFontManager.shared.availableFontFamilies
-
-    var body: some View {
-        Menu {
-            // Following the style: its font, or the system font when it sets none.
-            Toggle(
-                session.selectedStyleFontFamily.map {
-                    String(localized: "Style Font (\($0))", comment: "Follow the paragraph style's font, named.")
-                } ?? String(localized: "System Font", comment: "The system font."),
-                isOn: Binding(
-                    get: { !session.selectionMixesFonts && session.selectedFontFamily == nil },
-                    set: { if $0 { session.setFontFamily(nil) } }
-                )
-            )
-
-            Divider()
-
-            ForEach(Self.families, id: \.self) { family in
-                Toggle(
-                    family,
-                    isOn: Binding(
-                        get: { !session.selectionMixesFonts && session.selectedFontFamily == family },
-                        set: { if $0 { session.setFontFamily(family) } }
-                    )
-                )
-            }
-        } label: {
-            HStack {
-                Text(
-                    session.selectionMixesFonts
-                    ? String(localized: "Multiple Fonts", comment: "The selection is set in more than one font.")
-                    : displayedFamily ?? String(localized: "System Font", comment: "The system font.")
-                )
-                .font(
-                    .custom(displayedFamily ?? "System", size: 14)
-                )
+                Group {
+                    if let kind = session.selectedListKind {
+                        switch kind {
+                            case .bulleted: Text("• \(kind.title)")
+                            case .dashed: Text("– \(kind.title)")
+                            case .numbered: Text("1. \(kind.title)")
+                        }
+                    } else {
+                        Text("No List")
+                    }
+                }
                 .lineLimit(1)
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down")
@@ -710,11 +643,46 @@ struct InBodyWordFontMenu: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
+        .help("List Kinds")
+    }
+}
+
+/// The family the selection is set in, saved with the manuscript. Export keeps
+/// it only when the export sheet says to; the manuals set their own type.
+struct InBodyWordFontMenu: View {
+    let session: EditorSession
+
+    var body: some View {
+        // nil from the menu is its Style Font item: drop the selection's own family.
+        AppKitFontMenuButton(
+            selectedFamily: ownFamily,
+            styleDefaultFamily: defaultFamily,
+            mixesFonts: session.selectionMixesFonts,
+            monoOnly: isCode,
+            isGlass: false
+        ) { setFamily($0) }
         .disabled(!session.hasManuscriptEditor)
     }
 
-    /// The family the selection is drawn in: its own, else its style's.
-    private var displayedFamily: String? {
-        session.selectedFontFamily ?? session.selectedStyleFontFamily
+    /// Code (inline or a block) is set from its own family, so the menu reads
+    /// and writes that one instead of the prose font.
+    private var isCode: Bool {
+        session.selectedInlineStyle.contains(.code) || session.isCodeBlock
+    }
+
+    /// The selection's own family; nil when it follows its default.
+    private var ownFamily: String? {
+        isCode ? session.selectedMonoFontFamily : session.selectedFontFamily
+    }
+
+    /// What the selection follows without one: its style's font, but for code
+    /// only the Code Block style's, then the manuscript's mono font.
+    private var defaultFamily: String? {
+        guard isCode else { return session.selectedStyleFontFamily ?? session.documentFontFamily }
+        return (session.isCodeBlock ? session.selectedStyleFontFamily : nil) ?? session.documentMonoFontFamily
+    }
+
+    private func setFamily(_ family: String?) {
+        if isCode { session.setMonoFontFamily(family) } else { session.setFontFamily(family) }
     }
 }

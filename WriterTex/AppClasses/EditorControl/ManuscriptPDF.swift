@@ -11,6 +11,8 @@ struct ManuscriptExportSettings: Codable, Equatable {
         var right = ""
     }
 
+    var pageSize: ManuscriptPageSize = .letter
+
     var style = ManuscriptStyle.manuscript
     var header = Furniture()
     var footer = Furniture(center: "{page}")
@@ -146,7 +148,10 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
                 }
                 updated[.paragraphStyle] = printed
             }
-            if let attachment = attributes[.attachment] as? NSTextAttachment {
+            if let equation = attributes[.attachment] as? EquationAttachment {
+                // Typeset again in the export's font, drawn as vector into the PDF.
+                updated[.attachment] = EquationAttachment(latex: equation.latex)
+            } else if let attachment = attributes[.attachment] as? NSTextAttachment {
                 let copy = NSTextAttachment()
                 copy.fileWrapper = attachment.fileWrapper
                 copy.image = attachment.image
@@ -163,7 +168,7 @@ enum ManuscriptManual: String, CaseIterable, Identifiable {
 
     private static func draw(_ source: NSAttributedString, baseURL: URL?, title: String, settings: ManuscriptExportSettings,
                              citations: ManuscriptCitationSource?) -> (Data, [String]) {
-        let paper = NSPrintInfo.shared.paperSize
+        let paper = settings.pageSize.sizeInPoints
         let content = CGRect(x: margin, y: margin, width: paper.width - 2 * margin, height: paper.height - 2 * margin)
         let style = MarkdownStyleSheet.export(settings.style, codeBackground: NSColor(white: 0.94, alpha: 1))
         let (text, missing) = manuscriptText(source, baseURL: baseURL, style: style, settings: settings, citations: citations)
@@ -272,22 +277,51 @@ enum ManuscriptFormat: String, CaseIterable {
     var title: String { self == .pdf ? "PDF" : "Word" }
 }
 
+enum ManuscriptPageSize: String, CaseIterable, Codable {
+    case letter, legal, a4
+
+    var title: String {
+        switch self {
+        case .letter: return String(localized: "US Letter")
+        case .legal: return String(localized: "US Legal")
+        case .a4: return "A4"
+        }
+    }
+
+    var sizeInPoints: CGSize {
+        switch self {
+        case .letter: return CGSize(width: 612, height: 792)
+        case .legal: return CGSize(width: 612, height: 1008)
+        case .a4: return CGSize(width: 595.28, height: 841.89)
+        }
+    }
+
+    var twipsWidth: Int { Int((sizeInPoints.width * 20).rounded()) }
+    var twipsHeight: Int { Int((sizeInPoints.height * 20).rounded()) }
+}
+
+
 extension FileBrowserModel {
     /// Renders the open WriterTex document as a manuscript named after it and
     /// writes it into `directory`, or beside the document. Returns where it went and the cited keys `citations` lacks.
-    func exportManuscript(_ settings: ManuscriptExportSettings, as format: ManuscriptFormat, into directory: URL?,
-                          citations: ManuscriptCitationSource?) async throws -> (url: URL, missing: [String]) {
+    func exportManuscript(_ settings: ManuscriptExportSettings, as format: ManuscriptFormat, to destinationURL: URL? = nil, citations: ManuscriptCitationSource?) async throws -> (url: URL, missing: [String]) {
         let text = try manuscriptSnapshot()
-        guard let folder = directory ?? selectedFile?.deletingLastPathComponent() else {
-            throw ProjectSetupError.invalid(String(localized: "Save the document before exporting it."))
+        let url: URL
+        if let destinationURL {
+            url = destinationURL
+        } else {
+            guard let folder = selectedFile?.deletingLastPathComponent() else {
+                throw ProjectSetupError.invalid(String(localized: "Save the document before exporting it."))
+            }
+            let fallbackTitle = selectedFile?.deletingPathExtension().lastPathComponent ?? writerTexDocTitle
+            url = folder.appendingPathComponent(fallbackTitle).appendingPathExtension(format.rawValue)
         }
-        let title = selectedFile?.deletingPathExtension().lastPathComponent ?? writerTexDocTitle
-        let baseURL = selectedFile?.deletingLastPathComponent()
+        let title = url.deletingPathExtension().lastPathComponent
+        let baseURL = url.deletingLastPathComponent()
         let (data, missing) = switch format {
         case .pdf: ManuscriptPDF.render(text, baseURL: baseURL, title: title, settings: settings, citations: citations)
         case .docx: ManuscriptDOCX.render(text, baseURL: baseURL, title: title, settings: settings, citations: citations, comments: comments)
         }
-        let url = folder.appendingPathComponent(title).appendingPathExtension(format.rawValue)
         try data.write(to: url, options: .atomic)
         return (url, missing)
     }

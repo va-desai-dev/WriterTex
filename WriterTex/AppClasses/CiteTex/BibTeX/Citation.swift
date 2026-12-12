@@ -102,7 +102,14 @@ nonisolated struct Citation: Codable, Identifiable, Equatable, Sendable {
         var literal: String?
         var display: String {
             if let l = literal { return l }
-            return [given, family].compactMap { $0 }.joined(separator: " ")
+            let fam = family?.trimmingCharacters(in: .whitespaces)
+            // First letter of each given-name part: "John Paul", "J.P." and "Jean-Paul" all → "J. P."
+            let initials = (given ?? "")
+                .split(whereSeparator: { !$0.isLetter })
+                .compactMap { $0.first.map { "\($0.uppercased())." } }
+                .joined(separator: " ")
+            guard let fam, !fam.isEmpty else { return initials }
+            return initials.isEmpty ? fam : "\(fam), \(initials)"
         }
         /// "Family, Given" — the order BibTeX expects.
         var bibtex: String {
@@ -131,7 +138,7 @@ nonisolated struct Citation: Codable, Identifiable, Equatable, Sendable {
         let who = authors.isEmpty ? editors : authors
 
         if who.isEmpty {
-            return "Anon."
+            return String(localized: "Anon.", comment: "Abbreviation for an anonymous author in the reference browser.")
         }
         let formattedNames = who.prefix(4).map { $0.bibtex }
         return formattedNames.joined(separator: "; ")
@@ -141,13 +148,13 @@ nonisolated struct Citation: Codable, Identifiable, Equatable, Sendable {
     /// A one-line description for lists and pickers.
     var summary: String {
         let who = authors.isEmpty ? editors : authors
-        var lead = "Anon."
+        var lead = String(localized: "Anon.", comment: "Abbreviation for an anonymous author in the reference browser.")
         if let first = who.first {
             lead = first.literal ?? first.family ?? first.display
             if who.count == 2 { lead += " & " + (who[1].family ?? who[1].display) }
-            else if who.count > 2 { lead += " et al." }
+            else if who.count > 2 { lead = String(localized: "\(lead) et al.", comment: "First author's name followed by an abbreviation for additional authors.") }
         }
-        var s = "\(lead) (\(year ?? "n.d."))"
+        var s = "\(lead) (\(year ?? String(localized: "n.d.", comment: "Abbreviation for no date in reference metadata.")))"
         if let c = containerTitle { s += " · \(c)" }
         else if let p = publisher { s += " · \(p)" }
         return s
