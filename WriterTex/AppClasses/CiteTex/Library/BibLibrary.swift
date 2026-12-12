@@ -119,7 +119,10 @@ final class BibLibrary: ObservableObject {
     ///   - projectID: The host's stable project identity; the .bib choice is
     ///     remembered under it.
     ///   - root: The manuscript's folder; paths are shown relative to it.
-    ///   - inbox: Pass nil for a plain viewer with no Safari capture.
+    ///   - selections: the selected citations in the library pane.
+    ///  - inbox: Pass nil for a plain viewer with no Safari capture.
+    ///  - autoAcceptCaptures: automatically captures inbound citations from the Safari extension
+    ///  - store: the stored citation container/model class.
     init(projectID: UUID,
                 root: URL,
                 selections: any BibSelectionStoring = BibSelectionStore(),
