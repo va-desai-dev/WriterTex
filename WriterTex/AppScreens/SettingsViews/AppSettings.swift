@@ -24,7 +24,7 @@ struct AuthorSettingsField: View {
         } header: {
             Text("Authoring Name and Avatar")
         } footer: {
-            Text("Your name and avatar are kept on this Mac and saved into the comments and tracked changes you make, so people you share a document with can see who wrote them. Changing them doesn’t alter what you’ve already written. Learn more in our [Privacy Policy](https://vdesai.xyz/writer-tex/).")
+            Text("Your name and avatar are kept on this Mac and saved into the comments and tracked changes you make, so people you share a document with can see who wrote them. Changing them doesn’t alter what you’ve already written. Learn more in our [Privacy Policy](https://writertex.org/privacy).")
                 .foregroundStyle(.secondary)
         }
     }
