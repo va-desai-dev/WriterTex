@@ -26,12 +26,6 @@ WriterTex brings you a native AppKit running rich text editor with formatting, h
 
 <a id="download"></a>
 
-## Direct Download Coming Soon!
-
->[!CAUTION]
->Keep an eye out on **Releases** for a DMG distribution. This is envisioned to be added very soon alongside the Mac App Store release in a few days!
-
-
 ### Compatibility and Requirements
 | Compatibility | Requirement |
 | :--- | :--- |
