@@ -357,4 +357,3 @@ struct InlineTipBanner: View {
         }
     }
 }
-

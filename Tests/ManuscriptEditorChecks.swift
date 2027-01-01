@@ -46,16 +46,21 @@ import PDFKit
         let selectionBeforeTheme = view.selectedRange()
         let fontBeforeTheme = view.textStorage!.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
         let defaults = UserDefaults.standard
-        let originalForeground = defaults.object(forKey: DefaultKeys.textColor.rawValue)
-        defaults.set("#208060FF", forKey: DefaultKeys.textColor.rawValue)
+        let originalForeground = defaults.object(forKey: DefaultKeys.themePreset.rawValue)
+        defaults.set(ThemePreset.azure.rawValue, forKey: DefaultKeys.themePreset.rawValue)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
         try await Task.sleep(for: .milliseconds(150))
-        // The app chrome follows Appearance; the manuscript deliberately uses
-        // its paper palette and document styles, independently of that setting.
+        // The interface theme styles the chrome; the manuscript deliberately
+        // uses its page palette and document styles, independently of it.
         let foreground = ManuscriptPalette.paper(model.pageColors).bodyText
-        let appForeground = NSColor(AppTheme.shared.foreground)
-        check(appForeground.sRGBColorCode == "#208060FF" && appForeground.sRGBColorCode != foreground.sRGBColorCode,
-              "Appearance foreground changes the app chrome independently of manuscript ink")
+        let resolve = { (color: NSColor) -> String? in
+            var code: String?
+            view.effectiveAppearance.performAsCurrentDrawingAppearance { code = color.usingColorSpace(.sRGB)?.sRGBColorCode }
+            return code
+        }
+        check(AppTheme.shared.preset == .azure
+              && resolve(ThemePreset.azure.color(.foreground)) != resolve(foreground),
+              "The interface theme changes the app chrome independently of manuscript ink")
         check(view.textColor == foreground && view.insertionPointColor == foreground,
               "Appearance changes preserve the manuscript's paper ink and caret")
         check(view.typingAttributes[.foregroundColor] as? NSColor == foreground
@@ -67,8 +72,8 @@ import PDFKit
         reset(); type("## Heading"); view.insertNewline(nil); type("Body")
         check(view.typingAttributes[.foregroundColor] as? NSColor == foreground,
               "New body paragraphs keep manuscript ink after Appearance changes")
-        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.textColor.rawValue) }
-        else { defaults.removeObject(forKey: DefaultKeys.textColor.rawValue) }
+        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.themePreset.rawValue) }
+        else { defaults.removeObject(forKey: DefaultKeys.themePreset.rawValue) }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
 
         // Document-level colors still change the native editor and persist.
@@ -84,7 +89,7 @@ import PDFKit
         let localColorRange = (view.string as NSString).range(of: "local color")
         view.setSelectedRange(localColorRange)
         view.setTextColor("#2357A0FF")
-        defaults.set("#208060FF", forKey: DefaultKeys.textColor.rawValue)
+        defaults.set(ThemePreset.azure.rawValue, forKey: DefaultKeys.themePreset.rawValue)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
         try await Task.sleep(for: .milliseconds(150))
         check((view.textStorage!.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#7B2640FF"
@@ -101,8 +106,8 @@ import PDFKit
               && (view.textStorage!.attribute(.foregroundColor, at: localColorRange.location, effectiveRange: nil) as? NSColor)?.sRGBColorCode == "#2357A0FF",
               "Reopening preserves document body and selected-text colors despite the app foreground")
         model.setStyles(originalStyles, undoManager: nil, coalescing: false)
-        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.textColor.rawValue) }
-        else { defaults.removeObject(forKey: DefaultKeys.textColor.rawValue) }
+        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.themePreset.rawValue) }
+        else { defaults.removeObject(forKey: DefaultKeys.themePreset.rawValue) }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
         try await Task.sleep(for: .milliseconds(150))
 
@@ -197,7 +202,7 @@ import PDFKit
         try saved.write(to: savedURL)
         check(!model.hasUnsavedChanges, "Saving clears unsaved changes")
         check(try ManuscriptDocument.decode(saved, using: view.document).string == restored.string, "Saved manuscript opens without Markdown parsing")
-        defaults.set("#208060FF", forKey: DefaultKeys.textColor.rawValue)
+        defaults.set(ThemePreset.azure.rawValue, forKey: DefaultKeys.themePreset.rawValue)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
         try await Task.sleep(for: .milliseconds(150))
         check(try !model.hasUnsavedChanges && Data(contentsOf: savedURL) == saved,
@@ -212,8 +217,8 @@ import PDFKit
         }
         check(shown(reopenedView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil)) == shown(foreground),
               "Reopening uses manuscript ink independently of the app foreground")
-        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.textColor.rawValue) }
-        else { defaults.removeObject(forKey: DefaultKeys.textColor.rawValue) }
+        if let originalForeground { defaults.set(originalForeground, forKey: DefaultKeys.themePreset.rawValue) }
+        else { defaults.removeObject(forKey: DefaultKeys.themePreset.rawValue) }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
 
         let citation = Citation(fields: ["id": .string("smith2020"), "type": .string("article-journal"), "title": .string("A robust editor"), "container-title": .string("Journal of Writing"), "author": .array([.object(["family": .string("Smith"), "given": .string("Jane")])]), "issued": .object(["date-parts": .array([.array([.number(2020)])])])])

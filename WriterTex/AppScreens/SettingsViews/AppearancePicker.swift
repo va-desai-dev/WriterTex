@@ -25,9 +25,53 @@ enum DisplayMode: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The manuscript page's appearance, set apart from the app's: a dark app can
+/// keep a white sheet of paper, or a light app a dark one. Applied only to the
+/// editor's text view, so window chrome, scroll bars, and the find bar keep
+/// following `DisplayMode`.
+enum PaperMode: Int, CaseIterable, Identifiable, Sendable {
+    case light, dark
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .light: String(localized: "Light Paper", comment: "Paper appearance.")
+        case .dark: String(localized: "Dark Paper", comment: "Paper appearance.")
+        }
+    }
+
+    /// Nil follows the app's appearance.
+    var appearance: NSAppearance? {
+        switch self {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    func toggled() -> PaperMode {
+        self == .light ? .dark : .light
+    }
+}
+
+/// View ▸ Paper: the page's appearance apart from the app's, with ⌥⌘P to flip it.
+struct PaperModeCommands: Commands {
+    @AppStorage(.paperMode) private var paperMode: PaperMode
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Divider()
+            Picker("Paper", selection: $paperMode) {
+                ForEach(PaperMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+        }
+    }
+}
+
 struct VisualAppearancePicker: View {
     @AppStorage(.displayMode) private var displayMode: DisplayMode
-    private var overrides = EditorThemeOverrides()
 
 
     var body: some View {

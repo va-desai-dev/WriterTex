@@ -181,7 +181,6 @@ import UniformTypeIdentifiers
     }
 
 
-
     /// Recognizer magnification is cumulative; always resolve it against the
     /// scale at gesture start, not the last rendered or snapped value.
     func handleTextPinch(_ state: NSGestureRecognizer.State, magnification: CGFloat) {
@@ -300,9 +299,31 @@ import UniformTypeIdentifiers
         updateFormattingState(from: view)
     }
 
-    func setFontSize(_ size: CGFloat?) {
+    /// `focusEditor` is false when the size field lost focus to another
+    /// control (Tab, a click), so committing doesn't pull focus back.
+    func setFontSize(_ size: CGFloat?, focusEditor: Bool = true) {
         guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
         view.setFontSize(size)
+        if focusEditor { window.makeFirstResponder(view) }
+        updateFormattingState(from: view)
+    }
+
+    /// Begins scrubbing the size; returns the size the scrub starts from.
+    func beginLiveFontSize() -> CGFloat? {
+        (finder?.textView as? MarkdownRichTextView)?.beginLiveFontSize()
+    }
+
+    /// Shows a scrubbed size without adding an undo step.
+    func previewFontSize(_ size: CGFloat) {
+        guard let view = finder?.textView as? MarkdownRichTextView else { return }
+        view.previewFontSize(size)
+        updateFormattingState(from: view)
+    }
+
+    /// Ends a scrub, recording `size` as one undo step; nil leaves the text as it was.
+    func endLiveFontSize(commit size: CGFloat?) {
+        guard let view = finder?.textView as? MarkdownRichTextView, let window = view.window else { return }
+        view.endLiveFontSize(commit: size)
         window.makeFirstResponder(view)
         updateFormattingState(from: view)
     }

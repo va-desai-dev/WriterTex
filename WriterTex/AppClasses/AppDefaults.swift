@@ -30,10 +30,8 @@ enum AppDefaults {
 
     static func register(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
-            // Theme overrides are deliberately unregistered: an absent value
-            // is what makes a slot fall back to the built-in color.
-            DefaultKeys.gradientBackground.rawValue: false,
             DefaultKeys.displayMode.rawValue: DisplayMode.dark.rawValue,
+            DefaultKeys.paperMode.rawValue: PaperMode.light.rawValue,
 
             // Find
             DefaultKeys.findUsesRegularExpression.rawValue: false,
@@ -59,23 +57,13 @@ class DefaultKeys: @unchecked Sendable {
 final class DefaultKey<Value>: DefaultKeys, @unchecked Sendable { }
 
 extension DefaultKeys {
-    // Theme overrides, stored as sRGB `#RRGGBBAA` codes. Unset (nil) means the
-    // slot uses the built-in color. The keys predate WriterTex; renaming them
-    // would drop users' picks.
-    static let textColor = DefaultKey<String?>("editor.textView.theme.text")
-    static let backgroundColor = DefaultKey<String?>("editor.textView.theme.background")
-    static let accentColor = DefaultKey<String?>("app.theme.accent")
-    static let secondaryColor = DefaultKey<String?>("app.theme.secondary")
-    // Diff pane colors: the gutter marker, and the wash behind changed rows.
-    static let diffAddedColor = DefaultKey<String?>("app.theme.diffAdded")
-    static let diffRemovedColor = DefaultKey<String?>("app.theme.diffRemoved")
-    /// The preset the overrides were last set from, so resets restore its
-    /// colors even after the user edits some. Unset means WriterTex's own.
+    /// The interface theme's namespace in `Assets.xcassets/themes`; see
+    /// `ThemePreset`. Unset means WriterTex.
     static let themePreset = DefaultKey<String?>("app.theme.preset")
-    /// Paints the whole window with a card-to-foreground gradient instead of the flat card.
-    static let gradientBackground = DefaultKey<Bool>("app.theme.gradientBackground")
     /// Light, dark, or following the system; applied to every window.
     static let displayMode = DefaultKey<DisplayMode>("app.theme.displayMode")
+    /// The manuscript page's own Light or Dark, independent of `displayMode`.
+    static let paperMode = DefaultKey<PaperMode>("app.theme.paperMode")
 
     // Find, shared by every editor's find bar
     static let findUsesRegularExpression = DefaultKey<Bool>("findUsesRegularExpression")

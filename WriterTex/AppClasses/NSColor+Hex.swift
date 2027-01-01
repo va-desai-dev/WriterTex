@@ -29,6 +29,15 @@ extension NSColor {
         return color
     }
 
+    /// A color that resolves to `light` or `dark` with the appearance it's
+    /// drawn in. AppKit may resolve it off the main thread, so the provider
+    /// only picks between two colors made up front.
+    static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { @Sendable appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        }
+    }
+
     /// The non-trapping form of `hex(_:alpha:)`, for codes read back from user
     /// defaults, where a bad value should fall back rather than crash.
     static func sRGB(colorCode: String, alpha: CGFloat = 1) -> NSColor? {

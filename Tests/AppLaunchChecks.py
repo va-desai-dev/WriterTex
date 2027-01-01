@@ -19,6 +19,9 @@ with tempfile.TemporaryDirectory(prefix="writertex-launch-checks-", dir="/tmp") 
         home = Path(temporary) / scenario
         home.mkdir()
         library = home / "Library/Application Support/WriterTex/Library.bibworkspace"
+        inbox = home / "CiteTexInbox/citetex-inbox.bib"
+        inbox.parent.mkdir()
+        inbox.write_text("@article{queuedBeforeLaunch, title = {Pending Safari capture}}\n")
         if scenario == "legacy-copies":
             bibliographies = library / "Bibliographies"
             bibliographies.mkdir(parents=True)
@@ -33,7 +36,8 @@ with tempfile.TemporaryDirectory(prefix="writertex-launch-checks-", dir="/tmp") 
         survived = False
         with log_path.open("w") as log:
             process = subprocess.Popen([str(app)], stdout=log, stderr=subprocess.STDOUT,
-                                       env=dict(os.environ, CFFIXED_USER_HOME=str(home)))
+                                       env=dict(os.environ, CFFIXED_USER_HOME=str(home),
+                                                WRITERTEX_TEST_CITETEX_INBOX=str(home / "CiteTexInbox")))
             try:
                 code = process.wait(timeout=6)
                 print(f"FAIL: {scenario}: app exited during startup ({code})", flush=True)
@@ -54,11 +58,13 @@ with tempfile.TemporaryDirectory(prefix="writertex-launch-checks-", dir="/tmp") 
 
         metadata = json.loads((library / "workspace.json").read_text())
         valid = metadata.get("consolidatedLegacyCopies") and len(metadata["libraryIDs"]) == 1
-        valid = valid and (home / "CiteTexInbox/citetex-inbox.bib").exists()
+        valid = valid and "@article" not in inbox.read_text()
+        bibliographies = list((library / "Bibliographies").glob("*.bib"))
+        valid = valid and sum("queuedBeforeLaunch" in path.read_text() for path in bibliographies) == 1
         if scenario == "legacy-copies":
             valid = valid and len(metadata.get("aliases", [])) == 10  # UUID-keyed Codable dictionaries are key/value arrays.
         if valid:
-            print(f"PASS: {scenario}: actual app launched and initialized its library", flush=True)
+            print(f"PASS: {scenario}: actual app initialized its library and persisted the queued Safari capture", flush=True)
         else:
             failures += 1
             print(f"FAIL: {scenario}: library initialization did not finish correctly", flush=True)

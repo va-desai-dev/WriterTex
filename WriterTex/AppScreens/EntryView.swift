@@ -118,7 +118,7 @@ struct EntryView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 20)
         .frame(width: 420, height: 780)
-        .background(AppTheme.shared.windowBackground)
+        .background(AppTheme.shared.card)
         .onChange(of: mode, initial: true) { refreshRecents() }
         // Documents opened or saved elsewhere since the window last showed.
         .onAppear(perform: refreshRecents)

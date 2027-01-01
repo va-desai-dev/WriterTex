@@ -249,22 +249,30 @@ struct ManuscriptPalette: Equatable {
         ]
     }
 
-    /// The editor's page: WriterTex paper, or the color the author chose. Like
-    /// a printed page, it ignores the app's appearance and theme. Text colors
-    /// the author chose come from the document's styles, over these.
+    /// The editor's page in its default colors: black on white in Light mode,
+    /// white on near-black in Dark mode, like Word's dark page. These resolve
+    /// with the editor's appearance when drawn, so the page flips with the app,
+    /// or with View ▸ Paper when the author pins the page Light or Dark.
+    /// Interface themes never reach the page: it's a plain word processor's.
+    static let defaultPage = NSColor.adaptive(light: .white, dark: .hex("#1E1E1E"))
+    static let defaultText = NSColor.adaptive(light: .black, dark: .white)
+    static let defaultMutedText = NSColor.adaptive(light: NSColor.black.withAlphaComponent(0.68),
+                                                   dark: NSColor.white.withAlphaComponent(0.68))
+
+    /// The editor's page: the defaults above, or the page color the author
+    /// chose and saved in the document. Text colors the author chose come from
+    /// the document's styles, over these.
     static func paper(_ colors: PageColors = PageColors()) -> ManuscriptPalette {
-        let page = colors.page.flatMap { NSColor.sRGB(colorCode: $0) } ?? .hex("#FEFDFB")
-        let text = NSColor.hex("#40382A")
-        return ManuscriptPalette(
-            bodyText: text,
-            mutedText: text.withAlphaComponent(0.68),
-            link: .hex("#B8975E"),
-            strikethroughColor: text,
+        ManuscriptPalette(
+            bodyText: defaultText,
+            mutedText: defaultMutedText,
+            link: .linkColor,
+            strikethroughColor: defaultText,
             highlightColor: colors.highlight.flatMap { NSColor.sRGB(colorCode: $0) } ?? AppTheme.highlightColor,
-            page: page)
+            page: colors.page.flatMap { NSColor.sRGB(colorCode: $0) } ?? defaultPage)
     }
 
-    /// WriterTex paper, for styling done away from a document's own colors.
+    /// The default page, for styling done away from a document's own colors.
     static var screen: ManuscriptPalette { paper() }
 
     /// Ink on paper: fixed colors, whatever the app's appearance.

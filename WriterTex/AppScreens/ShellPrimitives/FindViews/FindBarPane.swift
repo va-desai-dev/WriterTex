@@ -60,6 +60,24 @@ struct FindField<Label: View, Trailing: View>: View {
     }
 }
 
+struct ToolbarSearchField: ToolbarContent {
+    @Binding var text: String
+    let prompt: LocalizedStringKey
+    let width: CGFloat
+
+    var body: some ToolbarContent {
+        ToolbarItem {
+            HStack(alignment: .center, spacing: 2) {
+                Image(systemName: "magnifyingglass")
+                    .padding(.leading, 6)
+                TextField(prompt, text: $text, prompt: Text(prompt))
+                    .focusEffectDisabled()
+            }
+            .frame(width: width)
+        }
+    }
+}
+
 extension FindField where Trailing == EmptyView {
     init(text: Binding<String>, placeholder: String, identifier: String,
          message: String? = nil, focusRequest: Int = 0,

@@ -6,11 +6,13 @@ extension CiteTexInbox {
     /// files identical.
     static let writerTexAppGroup = "URGQW7YQ67.group.VD.WriterTex"
 
-    /// The check runner's isolated home must also isolate Safari captures.
+    /// Tests opt in explicitly; macOS also sets CFFIXED_USER_HOME for sandboxed apps.
     static var writerTex: CiteTexInbox? {
-        if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] {
-            return CiteTexInbox(directory: URL(fileURLWithPath: home).appendingPathComponent("CiteTexInbox"))
+        #if DEBUG
+        if let directory = ProcessInfo.processInfo.environment["WRITERTEX_TEST_CITETEX_INBOX"] {
+            return CiteTexInbox(directory: URL(fileURLWithPath: directory))
         }
+        #endif
         return CiteTexInbox(appGroup: writerTexAppGroup)
     }
 }

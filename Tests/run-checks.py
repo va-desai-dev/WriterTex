@@ -8,7 +8,8 @@ compiled with `Support/*.swift`, linked against `WriterTex.debug.dylib`, and
 launched from a throwaway app bundle whose Resources point at the built app's,
 so bundled JSON and assets load. Each runs with its own temporary home folder
 (`CFFIXED_USER_HOME`), so the project library in Documents, preferences and
-recents never touch the real account.
+recents never touch the real account. `WRITERTEX_TEST_CITETEX_INBOX` explicitly
+isolates Safari captures; a sandbox home alone is not a test marker.
 Some checks open windows, so run from a logged-in macOS GUI session. Build first:
 
     xcodebuild -project WriterTex.xcodeproj -scheme WriterTex -configuration Debug \\
@@ -70,7 +71,8 @@ def compile_and_run(check: str) -> str:
     try:
         home = work / f"{name}-home"
         home.mkdir()
-        environment = dict(os.environ, CFFIXED_USER_HOME=str(home))
+        environment = dict(os.environ, CFFIXED_USER_HOME=str(home),
+                           WRITERTEX_TEST_CITETEX_INBOX=str(home / "CiteTexInbox"))
         result = subprocess.run([str(macos / name)], timeout=TIMEOUT, env=environment)
     except subprocess.TimeoutExpired:
         return f"timed out after {TIMEOUT}s"

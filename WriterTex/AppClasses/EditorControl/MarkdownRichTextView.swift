@@ -36,6 +36,9 @@ final class MarkdownRichTextView: NSTextView {
     private var hasPalette = false
     /// Only the untouched row added by Return can be removed by a second Return.
     private var returnRow: (range: NSRange, caret: Int)?
+    /// The selection and its runs as they were when a live size change (a
+    /// scrub) began, so the whole gesture can be recorded as one undo step.
+    private var liveFontSizeOrigin: (range: NSRange, text: NSAttributedString?, typing: [NSAttributedString.Key: Any])?
     /// Opens the cite-while-you-write picker; the editor's host knows the bibliography.
     var onInsertCitation: (() -> Void)?
     /// Hands the document styles Update Style redefined to whoever saves them.
@@ -1282,6 +1285,62 @@ final class MarkdownRichTextView: NSTextView {
         setFontAttribute(.manuscriptFontSize, value: size)
     }
 
+    /// Starts a live size change and returns the size it starts from: the
+    /// selection's shared size, or its first run's when sizes are mixed.
+    @discardableResult
+    func beginLiveFontSize() -> CGFloat {
+        let range = selectedRange()
+        let text = range.length > 0 ? textStorage?.attributedSubstring(from: range) : nil
+        if liveFontSizeOrigin == nil {
+            liveFontSizeOrigin = (range, text, typingAttributes)
+        }
+        if let text, text.length > 0 {
+            return document.style.fontSize(for: text.attributes(at: 0, effectiveRange: nil))
+        }
+        return document.style.fontSize(for: typingAttributes)
+    }
+
+    /// Shows `size` without registering undo; `endLiveFontSize` records the result.
+    func previewFontSize(_ size: CGFloat) {
+        guard liveFontSizeOrigin != nil else { return setFontSize(size) }
+        withoutUndoRegistration { setFontSize(size) }
+    }
+
+    /// Restores the text as it was when the live change began, then applies
+    /// `size` (if any) as a single undoable change.
+    func endLiveFontSize(commit size: CGFloat?) {
+        guard let origin = liveFontSizeOrigin else {
+            if let size { setFontSize(size) }
+            return
+        }
+        liveFontSizeOrigin = nil
+        withoutUndoRegistration {
+            typingAttributes = origin.typing
+            guard let text = origin.text, let storage = textStorage,
+                  NSMaxRange(origin.range) <= storage.length,
+                  storage.attributedSubstring(from: origin.range).string == text.string,
+                  shouldChangeText(in: origin.range, replacementString: nil) else { return }
+            storage.beginEditing()
+            text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, run, _ in
+                storage.setAttributes(attributes, range: NSRange(location: origin.range.location + run.location, length: run.length))
+            }
+            storage.endEditing()
+            didChangeText()
+        }
+        // Reselecting resets typing attributes, so only do it if the selection moved.
+        if selectedRange() != origin.range, NSMaxRange(origin.range) <= (textStorage?.length ?? 0) {
+            setSelectedRange(origin.range)
+        }
+        if let size { setFontSize(size) }
+    }
+
+    private func withoutUndoRegistration(_ body: () -> Void) {
+        guard let undoManager else { return body() }
+        undoManager.disableUndoRegistration()
+        defer { undoManager.enableUndoRegistration() }
+        body()
+    }
+
     /// Sets the selection, or what's typed next, in `family`; nil returns it to the style's font.
     func setFontFamily(_ family: String?) {
         setFontAttribute(.manuscriptFont, value: family)
@@ -2103,5 +2162,13 @@ final class MarkdownRichTextView: NSTextView {
         document.style.restyle(accepted, in: all)
         document.style.recolor(accepted, in: all)
         return accepted
+    }
+}
+
+extension NSTextView {
+    /// The app's appearance, for popovers shown from the page: anchored to the
+    /// text view they'd otherwise take on the page's own Paper appearance.
+    var interfaceAppearance: NSAppearance {
+        superview?.effectiveAppearance ?? NSApp.effectiveAppearance
     }
 }

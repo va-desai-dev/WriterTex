@@ -6,8 +6,13 @@
 
 <h4 align="center"><i>Research. Write. Analyze. Format. In One App.</i></h4>
 
+<p>
+<a href="https://apps.apple.com/us/app/writertex-scholarly-workspace/id6832374311?mt=12&itscg=30200&itsct=apps_box_badge&mttnsubad=6832374311" style="display: inline-block;">
+  <img src="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-mac-app-store/black/en-us?releaseDate=1795564800" alt="Download on the App Store" style="width: 244px; height: 44px; vertical-align: middle; object-fit: contain;" />
+</a>
+</p>
+
 <p align="center">
-  <a href="#download"><strong>Direct Distribution Coming Soon</strong></a> &nbsp;·&nbsp;
   <a href="#workspace">About</a> &nbsp;·&nbsp;
   <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
   <a href="#feedback">Feedback</a> &nbsp;·&nbsp;
@@ -18,6 +23,7 @@
 <img alt="Static Badge" src="https://img.shields.io/badge/macOS-15%20Sequoia%2B-151515?style=flat&logo=apple&logoColor=white" alt="Requires macOS 15 or later">
 <img src="https://img.shields.io/badge/Architecture-Apple%20silicon%20%2B%20Intel-B8975E?style=flat-square" alt="Apple silicon and Intel">
 </span>
+
 </div>
 
 ---
@@ -26,17 +32,11 @@ WriterTex brings you a native AppKit running rich text editor with formatting, h
 
 <a id="download"></a>
 
-## Direct Download Coming Soon!
-
->[!CAUTION]
->Keep an eye out on **Releases** for a DMG distribution. This is envisioned to be added very soon alongside the Mac App Store release in a few days!
-
-
 ### Compatibility and Requirements
-| Compatibility | Requirement |
-| :--- | :--- |
-| Operating System | macOS **15 and above** |
-| Hardware | **Apple silicon or Intel** |
+| Compatibility       | Requirement                         |
+|:--------------------|:------------------------------------|
+| Operating System    | macOS **15 and above**              |
+| Hardware            | **Apple silicon or Intel**          |
 | Native CSV analysis | No third party frameworks required. |
 
 <a id="workspace"></a>
@@ -72,10 +72,10 @@ WriterTex brings you a native AppKit running rich text editor with formatting, h
 ## Storage & Security
 Document Application architecture with full App Store compliant sandboxing:
 
-| File | Contains |
-| :-- | :-- |
-| `.wrtx` | Manuscript File (the actual word processor) |
-| `.wrstatx` | Analysis, datasets, and output |
+| File       | Contains                                    |
+|:-----------|:--------------------------------------------|
+| `.wrtx`    | Manuscript File (the actual word processor) |
+| `.wrstatx` | Analysis, datasets, and output              |
 
 Notebook steps are saved, while results are recalculated on demand. Export an analysis output as a WriterTex document file and from there a formatted Word Doc or PDF.
 

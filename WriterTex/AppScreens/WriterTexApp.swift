@@ -110,6 +110,8 @@ struct WriterTexApp: App {
             SidebarTabCommands()
             InspectorTabCommands()
             InspectorCommands()
+            PaperModeCommands()
+            ToolbarCommands()
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     openWindow(id: "settings")
@@ -157,7 +159,7 @@ struct WriterTexApp: App {
         }
         Window("WriterTex Settings", id: "settings") {
             IDESettingsView()
-                .background(AppTheme.shared.windowBackground)
+                .background(AppTheme.shared.card)
                 .tint(Color.accentColor)
                 .focusedSceneValue(\.workspaceType, .settings)
                 .fontDesign(.serif)

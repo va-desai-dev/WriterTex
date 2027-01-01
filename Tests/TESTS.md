@@ -76,6 +76,16 @@ options afterward.
 
 # Bibliography inspector checks
 
+`CiteTexInboxRoutingChecks.swift` ensures a sandbox home does not redirect
+production captures away from the shared App Group. Test runners explicitly set
+`WRITERTEX_TEST_CITETEX_INBOX` in Debug builds to isolate captures. The launch
+checks seed that isolated inbox and verify the actual app persists its queued
+citation before removing it from the inbox.
+
+```sh
+python3 Tests/run-checks.py <DerivedData> CiteTexInboxRoutingChecks.swift SharedBibLibraryChecks.swift AppLaunchChecks.py
+```
+
 `ResearchLibraryChecks.swift` covers the one-time repair of six identical legacy
 snapshot copies, preservation of old manuscript identities, distinct content,
 repeat imports, store reopening, new intentional empty libraries, package
